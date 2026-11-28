@@ -4,8 +4,10 @@ const fetch = globalThis.fetch || require('node-fetch')
 
 const GROQ_KEY      = process.env.GROQ_API_KEY
 const GEMINI_KEY    = process.env.GEMINI_API_KEY
-const GROQ_TEXT     = 'llama-3.3-70b-versatile'
-const GROQ_VISION   = 'meta-llama/llama-4-scout-17b-16e-instruct'
+// Groq retires models often, so we pick the first one from these lists that the account can actually use
+const GROQ_TEXT_PREFS   = [process.env.GROQ_MODEL, 'llama-3.3-70b-versatile', 'openai/gpt-oss-120b', 'qwen/qwen3-32b', 'llama-3.1-8b-instant'].filter(Boolean)
+const GROQ_VISION_PREFS = ['meta-llama/llama-4-scout-17b-16e-instruct', 'meta-llama/llama-4-maverick-17b-128e-instruct']
+let groqModels = null   // cached list of model ids available to this key
 const GEMINI_MODEL  = 'gemini-flash-lite-latest'
 
 // ── Question rules ──
@@ -58,15 +60,36 @@ class AIError extends Error {
   }
 }
 
-async function callGroq({ prompt, images, json, maxTokens, temperature }, model = GROQ_TEXT) {
-  const content = images && images.length
+async function groqAvailable() {
+  if (groqModels) return groqModels
+  try {
+    const res  = await fetch('https://api.groq.com/openai/v1/models', { headers: { Authorization: `Bearer ${GROQ_KEY}` } })
+    const data = await res.json()
+    if (res.ok && Array.isArray(data.data)) groqModels = data.data.map(m => m.id)
+  } catch {}
+  return groqModels || []
+}
+
+// rank 0 = best text model, 1 = next best (used as a backup when the first is rate-limited)
+async function pickGroqModel(vision, rank) {
+  const prefs     = vision ? GROQ_VISION_PREFS : GROQ_TEXT_PREFS
+  const available = await groqAvailable()
+  const usable    = available.length ? prefs.filter(m => available.includes(m)) : prefs
+  return usable[rank] || null
+}
+
+async function callGroq({ prompt, images, json, maxTokens, temperature }, rank = 0) {
+  const vision = !!(images && images.length)
+  const model  = await pickGroqModel(vision, rank)
+  if (!model) throw new AIError('groq', 404, 'no usable model for this key')
+  const content = vision
     ? [{ type: 'text', text: prompt }, ...images.map(im => ({ type: 'image_url', image_url: { url: `data:${im.type};base64,${im.data}` } }))]
     : prompt
   const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method:  'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${GROQ_KEY}` },
     body: JSON.stringify({
-      model:       images && images.length ? GROQ_VISION : model,
+      model,
       messages:    [{ role: 'user', content }],
       max_tokens:  maxTokens,
       temperature,
@@ -74,9 +97,10 @@ async function callGroq({ prompt, images, json, maxTokens, temperature }, model 
     })
   })
   const data = await res.json().catch(() => ({}))
-  if (!res.ok || data.error) throw new AIError('groq', res.status, JSON.stringify(data.error || data))
-  const text = data.choices?.[0]?.message?.content || ''
-  if (!text) throw new AIError('groq', 200, 'empty response')
+  if (res.status === 404) groqModels = null   // model list changed; look it up again next time
+  if (!res.ok || data.error) throw new AIError('groq', res.status, `${model}: ${JSON.stringify(data.error || data)}`)
+  const text = (data.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim()
+  if (!text) throw new AIError('groq', 200, `${model}: empty response`)
   return text
 }
 
@@ -107,7 +131,7 @@ async function callGemini({ prompt, images, json, maxTokens, temperature }) {
 async function callAI(opts) {
   const providers = []
   // Groq's free tier limits tokens per minute per model, so a second Groq model and Gemini act as backups
-  if (GROQ_KEY)   providers.push(o => callGroq(o, GROQ_TEXT), o => callGroq(o, GROQ_VISION))
+  if (GROQ_KEY)   providers.push(o => callGroq(o, 0), o => callGroq(o, 1))
   if (GEMINI_KEY) providers.push(callGemini)
   if (!providers.length) throw new AIError('config', 500, 'No GROQ_API_KEY or GEMINI_API_KEY set on the server')
   let lastErr
@@ -183,7 +207,7 @@ exports.handler = async (event) => {
         await call({ prompt: 'Reply with OK', maxTokens: 5, temperature: 0 })
         return [name, 'working']
       } catch (err) {
-        return [name, `failed (HTTP ${err.status})`]
+        return [name, `failed (HTTP ${err.status}) ${String(err.message).slice(0, 120)}`]
       }
     }
     const results = await Promise.all([check('groq', GROQ_KEY, callGroq), check('gemini', GEMINI_KEY, callGemini)])
