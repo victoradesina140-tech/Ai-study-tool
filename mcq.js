@@ -30,6 +30,7 @@ document.addEventListener('DOMContentLoaded', () => {
   let answers   = []
 
   $('retry-btn').addEventListener('click', start)
+  $('partial-btn').addEventListener('click', render)
   $('new-set-btn').addEventListener('click', start)
   $('submit-btn').addEventListener('click', mark)
 
@@ -41,65 +42,68 @@ document.addEventListener('DOMContentLoaded', () => {
     questions = []
     const asked = readJson(historyKey, [])
     const seen  = new Set(asked.map(norm))
+    const setId = Math.random().toString(36).slice(2) + Date.now().toString(36)
+    let stopReason = null
 
-    try {
-      // First round fetches all batches (3 at a time); later rounds top up anything missing or duplicated
-      for (let round = 0; round < 4 && questions.length < size; round++) {
-        const missing = size - questions.length
-        if (round > 0) await new Promise(r => setTimeout(r, 2500))   // give the free AI tier a breather
-        const jobs = []
-        for (let i = 0; i < Math.ceil(missing / BATCH); i++) {
-          // Top-up rounds ask for a few spares in case some come back invalid or duplicated
-          const n = Math.min(BATCH, missing - i * BATCH + (round > 0 ? 3 : 0))
-          jobs.push(() => fetchBatch(n, FOCUS[(i + round * 3) % FOCUS.length], asked.slice(0, 40)))
+    // Batches go out 2 at a time. A busy AI gets retried with growing waits instead of failing the set.
+    let attempts = 0
+    while (questions.length < size && attempts < Math.ceil(size / BATCH) + 6 && !stopReason) {
+      const missing = size - questions.length
+      const jobs = [0, 1].slice(0, Math.ceil(missing / BATCH)).map(k => {
+        const n = Math.min(BATCH, missing - k * BATCH + (attempts >= Math.ceil(size / BATCH) ? 2 : 0))
+        return fetchWithRetry(n, FOCUS[(attempts + k) % FOCUS.length], asked.slice(0, 30), setId)
+      })
+      attempts += jobs.length
+      const results = await Promise.allSettled(jobs)
+      for (const r of results) {
+        if (r.status !== 'fulfilled') {
+          if (r.reason && r.reason.final) stopReason = r.reason
+          continue
         }
-        const results = await runPool(jobs, 3)
-        for (const r of results) {
-          if (r.status !== 'fulfilled') {
-            if (r.reason && r.reason.status === 429) throw r.reason
-            continue
-          }
-          for (const q of r.value) {
-            const key = norm(q.question)
-            if (seen.has(key) || questions.length >= size) continue
-            seen.add(key)
-            questions.push(q)
-          }
+        for (const q of r.value) {
+          const key = norm(q.question)
+          if (seen.has(key) || questions.length >= size) continue
+          seen.add(key)
+          questions.push(q)
         }
-        $('loading-text').textContent = `Setting your questions… ${questions.length}/${size}`
       }
+      $('loading-text').textContent = `Setting your questions… ${questions.length}/${size}`
+    }
 
-      if (questions.length < size) throw new Error(`Only got ${questions.length} questions`)
-
+    if (questions.length) {
       localStorage.setItem(historyKey, JSON.stringify(questions.map(q => q.question).concat(asked).slice(0, 200)))
-      render()
-    } catch (err) {
-      $('mcq-error-text').textContent = err.userMessage || 'We could not set your questions right now. Please check your connection and try again.'
-      show('error')
     }
+    if (questions.length >= size) return render()
+
+    // Partial set: let the student start with what we have instead of losing it
+    $('mcq-error-text').textContent = questions.length >= 5
+      ? `We could only set ${questions.length} of ${size} questions right now (the free AI is busy). You can start with these, or try again in a minute.`
+      : (stopReason && stopReason.userMessage) || 'The AI is busy right now. Please wait a minute and try again.'
+    $('partial-btn').textContent = `Start with ${questions.length} questions`
+    $('partial-btn').classList.toggle('hidden', questions.length < 5)
+    show('error')
   }
 
-  // Runs at most `limit` requests at once so we stay inside the AI provider's per-minute limits
-  async function runPool(jobs, limit) {
-    const results = new Array(jobs.length)
-    let next = 0
-    async function worker() {
-      while (next < jobs.length) {
-        const i = next++
-        try { results[i] = { status: 'fulfilled', value: await jobs[i]() } }
-        catch (reason) { results[i] = { status: 'rejected', reason } }
-        $('loading-text').textContent = `Setting your questions… ${Math.min(size, questions.length + results.filter(r => r && r.value).reduce((a, r) => a + r.value.length, 0))}/${size}`
+  async function fetchWithRetry(count, focus, avoid, setId) {
+    const waits = [3000, 8000, 15000]
+    for (let i = 0; ; i++) {
+      try {
+        return await fetchBatch(count, focus, avoid, setId)
+      } catch (err) {
+        // Our own budget limit (429) won't clear in seconds, so stop; anything else is worth a retry
+        if (err.status === 429 || err.status === 400) { err.final = true; throw err }
+        if (i >= waits.length) throw err
+        $('loading-text').textContent = `AI is busy, retrying… ${questions.length}/${size}`
+        await new Promise(r => setTimeout(r, waits[i]))
       }
     }
-    await Promise.all(Array.from({ length: Math.min(limit, jobs.length) }, worker))
-    return results
   }
 
-  async function fetchBatch(count, focus, avoid) {
+  async function fetchBatch(count, focus, avoid, setId) {
     const res = await fetch('/api/claude', {
       method:  'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mode: 'mcq', subject: cap(subject), topic, count, focus, avoid })
+      body: JSON.stringify({ mode: 'mcq', subject: cap(subject), topic, count, focus, avoid, setId })
     })
     const data = await res.json().catch(() => ({}))
     if (!res.ok || !Array.isArray(data.questions)) {
@@ -112,6 +116,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function render() {
+    $('display-marks').textContent = `${questions.length} marks`
     answers = new Array(questions.length).fill(null)
     $('mcq-list').innerHTML = questions.map((q, i) => `
       <li class="mcq-item" data-i="${i}">

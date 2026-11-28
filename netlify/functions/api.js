@@ -23,14 +23,30 @@ const IMAGE_TYPES   = ['image/jpeg', 'image/png', 'image/webp']
 const MAX_IMAGES    = 3
 const MAX_IMAGE_B64 = 1.3 * 1024 * 1024  // keeps the whole request under Netlify's ~6MB and Groq's 4MB image cap
 
-// Simple in-memory rate limiting (per function instance)
-const requestCounts = new Map()
-function checkRateLimit(ip) {
-  const now      = Date.now()
-  const requests = (requestCounts.get(ip) || []).filter(t => t > now - 15 * 60 * 1000)
-  if (requests.length >= 40) return false
-  requests.push(now)
-  requestCounts.set(ip, requests)
+// Simple in-memory budget guard (per function instance).
+// One MCQ set counts once however many batches it needs, so a 100-question set never trips it,
+// and students sharing campus Wi-Fi (same IP) still get plenty of room.
+const LIMIT_UNITS    = 60
+const LIMIT_WINDOW   = 15 * 60 * 1000
+const MAX_SET_CALLS  = 70   // room for retries when the free AI tier is busy
+const usage = new Map()   // ip -> { hits: [timestamps], sets: Map(setId -> calls) }
+function checkRateLimit(ip, setId) {
+  const now = Date.now()
+  const u   = usage.get(ip) || { hits: [], sets: new Map() }
+  u.hits = u.hits.filter(t => t > now - LIMIT_WINDOW)
+  if (u.sets.size > 200) u.sets.clear()
+  usage.set(ip, u)
+  if (setId) {
+    const calls = u.sets.get(setId)
+    if (calls !== undefined) {
+      if (calls >= MAX_SET_CALLS) return false
+      u.sets.set(setId, calls + 1)
+      return true
+    }
+  }
+  if (u.hits.length >= LIMIT_UNITS) return false
+  u.hits.push(now)
+  if (setId) u.sets.set(setId, 1)
   return true
 }
 
@@ -176,16 +192,17 @@ exports.handler = async (event) => {
 
   if (event.httpMethod !== 'POST') return reply(405, { error: 'Method not allowed' })
 
-  const clientIp = event.headers['client-ip'] || event.headers['x-forwarded-for'] || 'unknown'
-  if (!checkRateLimit(clientIp)) {
-    return reply(429, { error: 'You are going a bit fast. Please wait a few minutes and try again.' })
-  }
-
   let body
   try {
     body = JSON.parse(event.body)
   } catch {
     return reply(400, { error: 'Invalid JSON' })
+  }
+
+  const clientIp = event.headers['x-nf-client-connection-ip'] || event.headers['client-ip'] || String(event.headers['x-forwarded-for'] || 'unknown').split(',')[0].trim()
+  const setId    = body.mode === 'mcq' && typeof body.setId === 'string' ? body.setId.slice(0, 40) : null
+  if (!checkRateLimit(clientIp, setId)) {
+    return reply(429, { error: 'You have used a lot of questions in the last few minutes. Please take a short break and try again in 15 minutes.' })
   }
 
   const { system, messages, max_tokens, mode } = body
@@ -217,7 +234,7 @@ Write exactly ${count} multiple choice questions. Rules:
 Respond with ONLY this JSON object:
 {"questions":[{"question":"...","options":["...","...","...","..."],"answerIndex":0,"explanation":"..."}]}`
 
-      const text = await callAI({ prompt, json: true, maxTokens: 4000, temperature: 0.8 })
+      const text = await callAI({ prompt, json: true, maxTokens: 300 + count * 170, temperature: 0.8 })
       let parsed
       try { parsed = parseJson(text) } catch { parsed = {} }
       const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.questions) ? parsed.questions : [])
@@ -262,7 +279,7 @@ If the notes are not readable or not study material, return {"marks":${marks},"p
       let theory, problem
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          theory  = parseJson(await callAI({ prompt, images, json: true, maxTokens: 3000, temperature: 0.5 }))
+          theory  = parseJson(await callAI({ prompt, images, json: true, maxTokens: 900 + marks * 60, temperature: 0.5 }))
           problem = theoryProblem(theory, marks)
         } catch (e) {
           if (e instanceof AIError) throw e
