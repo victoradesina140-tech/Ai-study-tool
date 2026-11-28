@@ -91,7 +91,10 @@ async function callGroq({ prompt, images, json, maxTokens, temperature }, rank =
     body: JSON.stringify({
       model,
       messages:    [{ role: 'user', content }],
-      max_tokens:  maxTokens,
+      // Reasoning models (gpt-oss, qwen3) think before answering; keep that short and leave room for the answer
+      max_tokens:  /gpt-oss|qwen/.test(model) ? maxTokens + 1500 : maxTokens,
+      ...(/gpt-oss/.test(model) && { reasoning_effort: 'low', include_reasoning: false }),
+      ...(/qwen/.test(model) && { reasoning_format: 'hidden' }),
       temperature,
       ...(json && { response_format: { type: 'json_object' } })
     })
@@ -204,7 +207,7 @@ exports.handler = async (event) => {
     const check = async (name, key, call) => {
       if (!key) return [name, 'no key set']
       try {
-        await call({ prompt: 'Reply with OK', maxTokens: 5, temperature: 0 })
+        await call({ prompt: 'Reply with OK', maxTokens: 20, temperature: 0 })
         return [name, 'working']
       } catch (err) {
         return [name, `failed (HTTP ${err.status}) ${String(err.message).slice(0, 120)}`]
