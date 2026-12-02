@@ -24,6 +24,7 @@ app.use(express.text({ type: '*/*', limit: '10mb' }))
 app.all('/api/claude', async (req, res) => {
   const result = await handler({
     httpMethod: req.method,
+    queryStringParameters: req.query,
     headers:    { 'x-forwarded-for': req.ip },
     body:       typeof req.body === 'string' ? req.body : ''
   })

@@ -25,31 +25,50 @@ const IMAGE_TYPES   = ['image/jpeg', 'image/png', 'image/webp']
 const MAX_IMAGES    = 3
 const MAX_IMAGE_B64 = 1.3 * 1024 * 1024  // keeps the whole request under Netlify's ~6MB and Groq's 4MB image cap
 
-// Simple in-memory budget guard (per function instance).
-// One MCQ set counts once however many batches it needs, so a 100-question set never trips it,
-// and students sharing campus Wi-Fi (same IP) still get plenty of room.
-const LIMIT_UNITS    = 60
+// Simple in-memory budget guard (per function instance; resets when Netlify recycles it).
+// One MCQ set counts as one unit however many batches it needs, so students sharing campus Wi-Fi
+// (same IP) still get plenty of room. Pearl, feedback, model answer and uploads count one each.
+const LIMIT_PER_MIN  = 12              // bursts
 const LIMIT_WINDOW   = 15 * 60 * 1000
-const MAX_SET_CALLS  = 70   // room for retries when the free AI tier is busy
-const usage = new Map()   // ip -> { hits: [timestamps], sets: Map(setId -> calls) }
+const LIMIT_UNITS    = 60              // per 15 minutes
+const LIMIT_PER_DAY  = 400             // per IP per day, protects the API budget
+const MAX_SET_CALLS  = 70              // room for retries when the free AI tier is busy
+const usage = new Map()   // ip -> { hits: [timestamps], day, dayCount, sets: Map(setId -> calls) }
+
+// Returns null when allowed, or a friendly message saying when to try again
 function checkRateLimit(ip, setId) {
-  const now = Date.now()
-  const u   = usage.get(ip) || { hits: [], sets: new Map() }
+  const now   = Date.now()
+  const today = new Date(now + 3600000).toISOString().slice(0, 10)   // Lagos date
+  const u     = usage.get(ip) || { hits: [], day: today, dayCount: 0, sets: new Map() }
+  if (u.day !== today) { u.day = today; u.dayCount = 0; u.sets.clear() }
   u.hits = u.hits.filter(t => t > now - LIMIT_WINDOW)
   if (u.sets.size > 200) u.sets.clear()
   usage.set(ip, u)
-  if (setId) {
+  if (usage.size > 5000) usage.clear()
+
+  if (setId && u.sets.has(setId)) {
     const calls = u.sets.get(setId)
-    if (calls !== undefined) {
-      if (calls >= MAX_SET_CALLS) return false
-      u.sets.set(setId, calls + 1)
-      return true
-    }
+    if (calls >= MAX_SET_CALLS) return 'This question set has hit its retry limit. Please start a new set in a minute.'
+    u.sets.set(setId, calls + 1)
+    return null
   }
-  if (u.hits.length >= LIMIT_UNITS) return false
+
+  const mins = n => `${n} minute${n === 1 ? '' : 's'}`
+  if (u.dayCount >= LIMIT_PER_DAY) {
+    return 'You have reached today\'s practice limit. It resets at midnight, so come back tomorrow!'
+  }
+  const lastMinute = u.hits.filter(t => t > now - 60000)
+  if (lastMinute.length >= LIMIT_PER_MIN) {
+    return 'Slow down a little! Please try again in 1 minute.'
+  }
+  if (u.hits.length >= LIMIT_UNITS) {
+    const wait = Math.max(1, Math.ceil((u.hits[0] + LIMIT_WINDOW - now) / 60000))
+    return `You've practised a lot in the last 15 minutes. Please take a short break and try again in ${mins(wait)}.`
+  }
   u.hits.push(now)
+  u.dayCount++
   if (setId) u.sets.set(setId, 1)
-  return true
+  return null
 }
 
 // ── AI providers ──
@@ -190,6 +209,148 @@ function theoryProblem(t, marks) {
   return null
 }
 
+// ── Theory marking ──
+// 1) build a rubric once per question (cached by the browser so re-marks use the same one)
+// 2) mark the answer against it as JSON at temperature 0
+// 3) the score, the right/missed/vague lists and the breakdown are all computed here from that one JSON,
+//    so the sections can never contradict each other or the score
+const ACCURACY_RULES = `Scientific accuracy rules (follow standard textbooks: Rang & Dale, Katzung, Lippincott, Guyton, Snell, Harper):
+- Classify precisely. Do not invent categories. Where textbooks genuinely differ, say so in a few words instead of presenting one scheme as universal.
+- Example for drug routes: enteral = oral, sublingual, buccal, rectal. Parenteral = injections and infusions (IV, IM, SC, intradermal, intrathecal, epidural, intra-arterial, intra-articular, intraosseous); intrathecal IS parenteral, not topical. Transdermal patches are topical/transdermal delivery with systemic effect, NOT parenteral. Inhalation can act locally (bronchodilators) or systemically (volatile anaesthetics); explain rather than force it into one box.
+- Do not give universal rankings (e.g. absorption speed of routes, potency) unless they are textbook-standard; say that it depends on the drug and formulation.
+- Drug examples must be precise and correct (e.g. acid-labile in the stomach: benzylpenicillin/penicillin G; aspirin is about gastric irritation, not acid destruction; high first-pass: glyceryl trinitrate, propranolol, lidocaine).`
+
+function rubricPrompt({ question, marks, keywords, subject, topic }) {
+  const n = marks <= 4 ? `${marks}` : marks <= 6 ? '3-6' : marks <= 10 ? '5-8' : marks <= 15 ? '6-10' : '7-12'
+  return `You are a senior medical examiner writing the marking scheme for a ${marks}-mark theory question for Nigerian MBBS/BPharm students.
+${subject || topic ? `Subject/topic: ${[subject, topic].filter(Boolean).join(' / ')}\n` : ''}Question: """${question}"""
+${keywords.length ? `Suggested key points from the lecture notes (use them, regroup or correct them as needed): ${keywords.join('; ')}\n` : ''}
+${ACCURACY_RULES}
+
+Write ${n} marking points that together cover everything the question asks for. Each point:
+- "point": exactly what the student must state to earn it, specific and checkable (not "discusses X well").
+- "marks": a whole number of marks, 1-4. All marks MUST add up to exactly ${marks}. A point worth N marks should need about 2N distinct correct facts or explanations (e.g. a 2-mark route point = about two advantages and two disadvantages), so depth is rewarded.
+- "accept": a short note of acceptable alternatives (other correct examples, synonyms, equivalent explanations).
+Give marks in proportion to what the question stresses (e.g. if it asks for advantages AND disadvantages of three routes, those get most of the marks). Every separately requested part (e.g. each of absorption, first-pass metabolism and compliance) gets its own point. Keep each point under 40 words.
+When the question lets the student choose ("at least three routes", "any two examples"), NEVER tie a point to one specific example: write it as "First chosen systemic route: one correct advantage and one disadvantage" and put example routes only in "accept".
+
+Respond with ONLY this JSON: {"points":[{"point":"...","marks":2,"accept":"..."}]}`
+}
+
+// Makes the rubric safe to use: whole marks, summing exactly to the total
+function normalizeRubric(raw, marks, keywords) {
+  let points = (raw && Array.isArray(raw.points) ? raw.points : [])
+    .filter(p => p && typeof p.point === 'string' && p.point.trim())
+    .slice(0, 14)
+    .map(p => ({ point: p.point.trim().slice(0, 400), marks: Math.max(1, Math.round(Number(p.marks) || 1)), accept: String(p.accept || '').trim().slice(0, 300) }))
+  if (!points.length || points.length > marks) {
+    // fall back to the notes' marking points, one mark each
+    const kw = (keywords || []).filter(Boolean).slice(0, marks)
+    if (!kw.length) return null
+    points = kw.map(k => ({ point: String(k).slice(0, 300), marks: 1, accept: '' }))
+  }
+  let sum = points.reduce((a, p) => a + p.marks, 0)
+  if (sum !== marks) {
+    // scale to the total with largest remainders, keeping every point at least 1 mark
+    const scaled = points.map(p => (p.marks * marks) / sum)
+    points.forEach((p, i) => { p.marks = Math.max(1, Math.floor(scaled[i])) })
+    sum = points.reduce((a, p) => a + p.marks, 0)
+    const order = scaled.map((s, i) => [s - Math.floor(s), i]).sort((a, b) => b[0] - a[0]).map(x => x[1])
+    for (let k = 0; sum < marks; k++) { points[order[k % order.length]].marks++; sum++ }
+    for (let k = order.length - 1; sum > marks; k--) {
+      const i = order[((k % order.length) + order.length) % order.length]
+      if (points[i].marks > 1) { points[i].marks--; sum-- }
+    }
+  }
+  return points.map((p, i) => ({ id: i + 1, ...p }))
+}
+
+function markPrompt({ question, marks, rubric, answer, tone }) {
+  return `You are a fair, consistent medical examiner marking a ${marks}-mark theory answer against a fixed marking scheme.
+Question: """${question}"""
+
+Marking scheme (the total is exactly ${marks}):
+${rubric.map(p => `[${p.id}] (${p.marks} mark${p.marks > 1 ? 's' : ''}) ${p.point}${p.accept ? ` | Also accept: ${p.accept}` : ''}`).join('\n')}
+
+Student answer:
+"""
+${answer}
+"""
+
+How to mark:
+- Judge MEANING, not wording. Give full credit for any scientifically correct statement that meets the point, even with different words, different correct examples or a different (but valid) textbook classification.
+- For each point give "earned" from 0 up to that point's marks, in steps of 0.5. Full marks only when the point is clearly and correctly made. Partial when it is mentioned but vague, incomplete, only half there, or shallower than the point asks for (e.g. one fact where it asks for several, or a statement with no explanation). 0 when absent.
+- "evidence": a short quote or close paraphrase from the student answer that earned the credit; "" if nothing.
+- "comment": one sentence: why that mark, and what exactly was missing if not full.
+- A point the student got factually WRONG earns 0 on that point; set "wrong": true.
+- "errors": only statements the student actually wrote that are WRONG. Missing content is never an error (it just earns 0 on its point).
+  Types: "major" = a misconception an examiner would penalise (e.g. calling a route by the wrong class, a wrong mechanism, a dangerous drug fact). "minor" = imprecise wording or a weak example. If the error already cost marks on a point, set "point" to that point's id, otherwise null.
+- Do not penalise the same thing twice. Do not reward length or padding. Mark the same answer the same way every time.
+- ${tone === 'friendly' ? 'Write comments warmly, like a supportive senior colleague.' : 'Write comments like a precise, direct examiner.'} Never change the marks because of tone.
+
+${ACCURACY_RULES}
+
+Respond with ONLY this JSON:
+{"points":[{"id":1,"earned":2,"evidence":"...","comment":"...","wrong":false}],"errors":[{"severity":"major","text":"what the student said","correction":"what is correct","point":null}],"summary":"one-line overall verdict","motivation":"one short personal motivating sentence"}`
+}
+
+// Turns the marker's JSON into the score and every feedback section, all from the same data
+function scoreMarking(raw, rubric, marks) {
+  const byId = new Map((raw && Array.isArray(raw.points) ? raw.points : []).map(p => [Number(p && p.id), p]))
+  const half = x => Math.round(x * 2) / 2
+  const points = rubric.map(r => {
+    const m = byId.get(r.id) || {}
+    let earned = half(Math.min(r.marks, Math.max(0, Number(m.earned) || 0)))
+    if (m.wrong === true) earned = 0
+    const status = earned >= r.marks ? 'full' : earned > 0 ? 'partial' : (m.wrong === true ? 'wrong' : 'missing')
+    return { id: r.id, point: r.point, marks: r.marks, earned, status, evidence: String(m.evidence || '').slice(0, 300), comment: String(m.comment || '').slice(0, 400) }
+  })
+  const errors = (raw && Array.isArray(raw.errors) ? raw.errors : [])
+    .filter(e => e && typeof e.text === 'string' && e.text.trim())
+    .slice(0, 8)
+    .map(e => ({
+      severity:   e.severity === 'major' ? 'major' : 'minor',
+      text:       e.text.trim().slice(0, 300),
+      correction: String(e.correction || '').trim().slice(0, 300),
+      // only counts as already costed if that point was zeroed for it; otherwise a major error still costs a mark
+      point:      points.some(p => p.id === Number(e.point) && p.earned === 0) ? Number(e.point) : null
+    }))
+  // Major errors not already costed on a rubric point lose 1 mark each, capped at 20% of the total
+  const deduction = Math.min(errors.filter(e => e.severity === 'major' && e.point === null).length, Math.floor(marks * 0.2))
+  errors.forEach(e => { e.deducted = e.severity === 'major' && e.point === null })
+  let seen = 0
+  errors.forEach(e => { if (e.deducted && ++seen > deduction) e.deducted = false })
+  const subtotal = points.reduce((a, p) => a + p.earned, 0)
+  const score = Math.max(0, half(subtotal - deduction))
+  return { score, marks, subtotal, deduction, points, errors, summary: String(raw && raw.summary || '').slice(0, 300), motivation: String(raw && raw.motivation || '').slice(0, 300) }
+}
+
+function modelAnswerPrompt({ question, marks, rubric, words }) {
+  return `Write a model answer to this ${marks}-mark medical exam question for a Nigerian preclinical MBBS/BPharm student.
+Question: """${question}"""
+It must earn full marks on this marking scheme, covering every point:
+${rubric.map(p => `- (${p.marks}) ${p.point}`).join('\n')}
+
+${ACCURACY_RULES}
+
+Length: about ${words || '400-600'} words. Plain text only, no HTML and no markdown tables. Short numbered headings, then short paragraphs or "-" bullets. Be exam-ready and precise rather than long.`
+}
+
+function selfCheckPrompt(question, answer) {
+  return `You are a pharmacology/medical sciences professor checking a model answer before students memorise it.
+Question: """${question}"""
+Model answer:
+"""
+${answer}
+"""
+${ACCURACY_RULES}
+
+Find only real factual or classification errors (wrong category, wrong mechanism, wrong or imprecise drug example, over-general ranking presented as universal). Ignore style.
+Respond with ONLY JSON: {"fixes":[{"wrong":"exact text copied from the answer","right":"corrected replacement text"}]}  Use {"fixes":[]} if there are no errors.`
+}
+
+exports.marking = { rubricPrompt, normalizeRubric, markPrompt, scoreMarking, modelAnswerPrompt, selfCheckPrompt, ACCURACY_RULES }
+
 exports.handler = async (event) => {
   const headers = {
     'Content-Type': 'application/json',
@@ -203,6 +364,22 @@ exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') return { statusCode: 200, headers, body: '' }
 
   // Health check: open /api/claude in a browser to see which AI keys work (never shows the keys)
+  // Groq-only test: /api/claude?groq=test sets 5 real MCQs with Groq alone (no Gemini fallback)
+  if (event.httpMethod === 'GET' && (event.queryStringParameters || {}).groq === 'test') {
+    if (!GROQ_KEY) return reply(200, { groq: 'no key set' })
+    const t0 = Date.now()
+    try {
+      const text = await callGroq({
+        prompt: 'Write exactly 5 single-best-answer anatomy MCQs on the brachial plexus. Respond with ONLY JSON: {"questions":[{"question":"...","options":["...","...","...","..."],"answerIndex":0,"explanation":"..."}]}',
+        json: true, maxTokens: 1200, temperature: 0.7
+      })
+      const list = (parseJson(text).questions || []).map(q => ({ ...q, answerIndex: Number(q.answerIndex) })).filter(validMcq)
+      return reply(200, { groq: 'working', model: await pickGroqModel(false, 0), valid_questions: list.length, seconds: (Date.now() - t0) / 1000, sample: list[0] })
+    } catch (err) {
+      return reply(200, { groq: 'failed', reason: String(err.message).slice(0, 300) })
+    }
+  }
+
   if (event.httpMethod === 'GET') {
     const check = async (name, key, call) => {
       if (!key) return [name, 'no key set']
@@ -228,9 +405,8 @@ exports.handler = async (event) => {
 
   const clientIp = event.headers['x-nf-client-connection-ip'] || event.headers['client-ip'] || String(event.headers['x-forwarded-for'] || 'unknown').split(',')[0].trim()
   const setId    = body.mode === 'mcq' && typeof body.setId === 'string' ? body.setId.slice(0, 40) : null
-  if (!checkRateLimit(clientIp, setId)) {
-    return reply(429, { error: 'You have used a lot of questions in the last few minutes. Please take a short break and try again in 15 minutes.' })
-  }
+  const limited = checkRateLimit(clientIp, setId)
+  if (limited) return reply(429, { error: limited })
 
   const { system, messages, max_tokens, mode } = body
 
@@ -338,6 +514,50 @@ If the notes are not readable or not study material, return {"marks":${marks},"p
           teaching:  String(theory.teaching || '')
         }
       })
+    }
+
+    // ── MARK / MODEL MODES — theory marking against a fixed rubric ──
+    if (mode === 'mark' || mode === 'model') {
+      const marks    = parseInt(body.marks)
+      const question = String(body.question || '').slice(0, 2000).trim()
+      const keywords = Array.isArray(body.keywords) ? body.keywords.slice(0, 20).map(k => String(k).slice(0, 200)) : []
+      if (!question || !Number.isInteger(marks) || marks < 1 || marks > 30) return reply(400, { error: 'Invalid request' })
+
+      // Reuse the rubric the browser cached for this question, otherwise build one
+      let rubric = Array.isArray(body.rubric) ? normalizeRubric({ points: body.rubric }, marks, keywords) : null
+      if (!rubric) {
+        let raw = null
+        try {
+          raw = parseJson(await callAI({ prompt: rubricPrompt({ question, marks, keywords, subject: String(body.subject || '').slice(0, 60), topic: String(body.topic || '').slice(0, 80) }), json: true, maxTokens: 1200, temperature: 0.2 }))
+        } catch (e) { if (e instanceof AIError) throw e }
+        rubric = normalizeRubric(raw, marks, keywords)
+        if (!rubric) return reply(502, { error: 'Could not build a marking scheme for this question. Please try again.' })
+      }
+
+      if (mode === 'model') {
+        let text = await callAI({ prompt: modelAnswerPrompt({ question, marks, rubric, words: String(body.words || '').slice(0, 20) }), maxTokens: 1800, temperature: 0.3 })
+        // Cheap second pass that only returns corrections; skipped silently if it fails
+        try {
+          const check = parseJson(await callAI({ prompt: selfCheckPrompt(question, text), json: true, maxTokens: 600, temperature: 0 }))
+          for (const f of (check.fixes || []).slice(0, 8)) {
+            if (f && typeof f.wrong === 'string' && f.wrong.length > 3 && typeof f.right === 'string' && text.includes(f.wrong)) text = text.replace(f.wrong, f.right)
+          }
+        } catch (e) { console.error('Self-check skipped:', e.message) }
+        return reply(200, { rubric, modelAnswer: text })
+      }
+
+      const answer = String(body.answer || '').slice(0, 12000).trim()
+      if (!answer) return reply(200, { rubric, result: scoreMarking({ points: [], errors: [], summary: 'No answer was submitted.' }, rubric, marks) })
+
+      let raw
+      for (let attempt = 0; attempt < 2 && !raw; attempt++) {
+        try {
+          const r = parseJson(await callAI({ prompt: markPrompt({ question, marks, rubric, answer, tone: body.tone }), json: true, maxTokens: 600 + rubric.length * 120, temperature: 0 }))
+          if (r && Array.isArray(r.points) && r.points.length) raw = r
+        } catch (e) { if (e instanceof AIError) throw e }
+      }
+      if (!raw) return reply(502, { error: 'Could not mark this answer. Please try again.' })
+      return reply(200, { rubric, result: scoreMarking(raw, rubric, marks) })
     }
 
     // ── NORMAL TEXT MODE — pearl, feedback, model answer ──

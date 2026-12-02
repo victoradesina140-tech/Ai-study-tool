@@ -1,116 +1,93 @@
-// feedback.js — AI Feedback display
+// feedback.js — marks a theory answer against a fixed rubric and shows every section from that one result
 document.addEventListener('DOMContentLoaded', async () => {
 
   const question = localStorage.getItem('currentQuestion')  || ''
   const keywords = JSON.parse(localStorage.getItem('currentKeywords') || '[]')
-  const marks    = localStorage.getItem('currentMarks')     || '6'
+  const marks    = parseInt(localStorage.getItem('currentMarks')) || 6
   const tone     = localStorage.getItem('currentTone')      || 'friendly'
   const subject  = localStorage.getItem('currentSubject')   || ''
   const topic    = localStorage.getItem('currentTopic')     || ''
+  const words    = localStorage.getItem('currentWords')     || ''
   const answer   = localStorage.getItem('studentAnswer')    || ''
+  const $ = id => document.getElementById(id)
 
-  const systemPrompt = `You are MedEssay AI, an intelligent medical study assistant for preclinical students.
-Evaluate answers to Anatomy, Physiology, and Biochemistry questions.
-TONE: ${tone === 'friendly' ? 'Respond warmly like a supportive senior colleague.' : 'Respond like a precise examiner — direct, no padding.'}
-SCORING: The question is worth exactly ${marks} marks and the score can never exceed ${marks}. Each required keyword is a marking point worth about one mark. Half marks for vague mention, zero for absent.
-IMPORTANT: Respond in plain text only. Do NOT use HTML tags. Use simple bullet points with - or numbers.
-
-RESPOND IN THIS EXACT FORMAT — keep headers exactly as written:
-
-### ✅ What You Got Right
-[list correct points clearly, one per line]
-
-### ❌ What You Missed
-[list missing key concepts and why they matter clinically, one per line]
-
-### ⚠️ What Was Vague or Incomplete
-[list vague points and what precision was needed, one per line]
-
-### 💡 Key Concepts Checklist
-[each keyword on its own line as: ✅ concept / ⚠️ concept / ❌ concept]
-
-### 📊 Score
-[EARNED] / ${marks}
-[one-line performance summary]
-
-### 💬 Motivation
-[one personalised motivating sentence based on their performance and mode selected]
-
-${answer === '' ? 'BLANK ANSWER: Provide the model answer immediately and gently ask why it was left blank.' : 'NEVER show model answer unless the student explicitly asks.'}`
-
-  const userPrompt = `Subject: ${subject} | Topic: ${topic}
-Question (${marks} marks): ${question}
-Required Keywords: [${keywords.join(', ')}]
-Student Answer: ${answer === '' ? '[BLANK — student submitted nothing]' : answer.slice(0, 3000)}`
+  // The same question is always marked with the same rubric (Try Again, refresh, model answer)
+  const rubricKey = 'rubric:' + hash(question + '|' + marks)
+  const cachedRubric = () => { try { return JSON.parse(localStorage.getItem(rubricKey)) } catch { return null } }
+  const saveRubric = r => { try { if (Array.isArray(r)) localStorage.setItem(rubricKey, JSON.stringify(r)) } catch {} }
+  const base = () => ({ question, marks, keywords, subject, topic, tone, words, rubric: cachedRubric() || undefined })
 
   setVisible(false)
 
   try {
-    const aiText = await callClaude({ system: systemPrompt, prompt: userPrompt, maxTokens: 1500 })
-    parseAndDisplay(aiText)
+    const data = await api({ mode: 'mark', ...base(), answer })
+    saveRubric(data.rubric)
+    show(data.result)
+    if (!answer) $('model-answer-btn').click()   // blank answer: show the model answer straight away
   } catch (err) {
     console.error('Feedback API error:', err)
     setVisible(true)
-    document.getElementById('feedback-correct').innerHTML =
-      '<p style="color:var(--red)">⚠️ Could not load feedback. Please try again.</p>'
+    $('feedback-correct').innerHTML = `<p style="color:var(--red)">⚠️ ${esc(err.message || 'Could not load feedback. Please try again.')}</p>`
   }
 
-  function parseAndDisplay(text) {
-    document.getElementById('feedback-correct').innerHTML  = toHTML(extract(text, '✅ What You Got Right'))
-    document.getElementById('feedback-missed').innerHTML   = toHTML(extract(text, '❌ What You Missed'))
-    document.getElementById('feedback-vague').innerHTML    = toHTML(extract(text, '⚠️ What Was Vague or Incomplete'))
-    document.getElementById('concept-checklist').innerHTML = toChecklist(extract(text, '💡 Key Concepts Checklist'))
-    document.getElementById('motivation-line').textContent = extract(text, '💬 Motivation')
+  function show(r) {
+    const full    = r.points.filter(p => p.status === 'full')
+    const partial = r.points.filter(p => p.status === 'partial')
+    const zero    = r.points.filter(p => p.status === 'missing' || p.status === 'wrong')
+    const fmt = n => String(n).replace(/\.0$/, '')
+    const line = (p, extra = '') => `<p style="padding-left:1.2rem">• <strong>${esc(p.point)}</strong> <span style="opacity:.75">(${fmt(p.earned)}/${p.marks})</span>${p.comment ? `<br>${esc(p.comment)}` : ''}${extra}</p>`
+    const none = t => `<p style="opacity:.75">${t}</p>`
 
-    const scoreLine = extract(text, '📊 Score')
-    displayScore(scoreLine)
-    saveScore(scoreLine)
+    $('feedback-correct').innerHTML = full.length
+      ? full.map(p => line(p, p.evidence ? `<br><em style="opacity:.75">You wrote: “${esc(p.evidence)}”</em>` : '')).join('')
+      : none('No marking point was fully met yet.')
+
+    const errHtml = r.errors.map(e =>
+      `<p style="padding-left:1.2rem">• <strong>${e.severity === 'major' ? 'Error' : 'Imprecise'}:</strong> ${esc(e.text)}${e.correction ? `<br>Correct: ${esc(e.correction)}` : ''}${e.deducted ? ' <span style="opacity:.75">(−1 mark)</span>' : ''}</p>`
+    ).join('')
+    $('feedback-missed').innerHTML = (errHtml + zero.map(p => line(p)).join('')) || none('Nothing major missed.')
+
+    $('feedback-vague').innerHTML = partial.length ? partial.map(p => line(p)).join('') : none('Nothing vague. Every point you made was complete.')
+
+    // Mark breakdown: every rubric point with what was earned, so the student sees exactly where marks went
+    const icon = p => p.status === 'full' ? '✅' : p.status === 'partial' ? '⚠️' : '❌'
+    $('concept-checklist').innerHTML =
+      r.points.map(p => `<li>${icon(p)} <strong>${fmt(p.earned)}/${p.marks}</strong> ${esc(p.point)}</li>`).join('') +
+      (r.deduction ? `<li>❗ <strong>−${r.deduction}</strong> major error${r.deduction > 1 ? 's' : ''} (see What You Missed)</li>` : '') +
+      `<li><strong>Total: ${fmt(r.score)}/${r.marks}</strong></li>`
+
+    $('motivation-line').textContent = [r.summary, r.motivation].filter(Boolean).join(' ')
+    displayScore(r.score, r.marks)
+    saveScore(r.score, r.marks)
     setVisible(true)
   }
 
-  function displayScore(scoreLine) {
-    const m = scoreLine.match(/(\d+)\s*\/\s*(\d+)/)
-    if (!m) {
-      document.getElementById('score-summary').textContent = 'See feedback below'
-      return
-    }
-    const pct = Math.round((+m[1] / +m[2]) * 100)
-    document.getElementById('score-earned').textContent = m[1]
-    document.getElementById('score-total').textContent  = m[2]
-
+  function displayScore(earned, total) {
+    const pct = Math.round((earned / total) * 100)
+    $('score-earned').textContent = String(earned).replace(/\.0$/, '')
+    $('score-total').textContent  = total
     const [summary, color] =
       pct >= 90 ? ['Excellent — exam ready 🌟',           '#22c55e'] :
       pct >= 70 ? ['Good — minor gaps to address',        '#3b82f6'] :
       pct >= 50 ? ['Fair — significant concepts missing', '#f97316'] :
                   ['Needs revision — revisit this topic', '#ef4444']
-
-    document.getElementById('score-summary').textContent      = summary
-    document.getElementById('score-banner').style.borderColor = color
+    $('score-summary').textContent      = summary
+    $('score-banner').style.borderColor = color
   }
 
-  document.getElementById('model-answer-btn').addEventListener('click', async () => {
-    const section = document.getElementById('model-answer-section')
-    const btn     = document.getElementById('model-answer-btn')
-
+  $('model-answer-btn').addEventListener('click', async () => {
+    const section = $('model-answer-section')
+    const btn     = $('model-answer-btn')
     if (!section.classList.contains('hidden')) {
       section.classList.add('hidden')
       btn.textContent = 'Show Model Answer'
       return
     }
-
     btn.textContent = 'Loading…'
     try {
-      const text = await callClaude({
-        prompt: `Write a model answer for this ${marks}-mark medical exam question:
-"${question}"
-Required key concepts: ${keywords.join(', ')}.
-Write a well-structured, accurate, exam-ready answer for a preclinical medical student.
-Use clear paragraphs. Do NOT use HTML tags. Use plain text with clear headings using dashes or numbers.
-Include all key concepts, mechanisms, and clinical significance where relevant.`,
-        maxTokens: 1200
-      })
-      // Model answer renders as plain text converted to paragraphs
-      document.getElementById('model-answer-content').innerHTML = toHTML(text)
+      const data = await api({ mode: 'model', ...base() })
+      saveRubric(data.rubric)
+      $('model-answer-content').innerHTML = toHTML(data.modelAnswer)
       section.classList.remove('hidden')
       section.scrollIntoView({ behavior: 'smooth', block: 'start' })
       btn.textContent = 'Hide Model Answer'
@@ -120,23 +97,17 @@ Include all key concepts, mechanisms, and clinical significance where relevant.`
     }
   })
 
-  document.getElementById('try-again-btn').addEventListener('click', () => {
+  $('try-again-btn').addEventListener('click', () => {
     localStorage.removeItem('studentAnswer')
     window.location.href = 'quiz.html'
   })
 
-  function saveScore(scoreLine) {
-    const m = scoreLine.match(/(\d+)\s*\/\s*(\d+)/)
-    if (!m) return
-    const pct = Math.round((+m[1] / +m[2]) * 100)
-
+  function saveScore(earned, total) {
+    const pct = Math.round((earned / total) * 100)
     const scores = JSON.parse(localStorage.getItem('scores') || '[]')
-    scores.unshift({ subject, topic, score: `${m[1]}/${m[2]}`, percent: pct, date: new Date().toLocaleDateString() })
+    scores.unshift({ subject, topic, score: `${earned}/${total}`, percent: pct, date: new Date().toLocaleDateString() })
     localStorage.setItem('scores', JSON.stringify(scores))
-
-    const attempted = (+localStorage.getItem('totalAttempted') || 0) + 1
-    localStorage.setItem('totalAttempted', attempted)
-
+    localStorage.setItem('totalAttempted', (+localStorage.getItem('totalAttempted') || 0) + 1)
     const avg = Math.round(scores.reduce((a, s) => a + s.percent, 0) / scores.length)
     localStorage.setItem('avgScore', `${avg}%`)
   }
@@ -150,57 +121,36 @@ function setVisible(show) {
   document.getElementById('feedback-actions').classList.toggle('hidden', !show)
 }
 
-async function callClaude({ system, prompt, maxTokens = 1500 }) {
-  const res = await fetch('/api/claude', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-            max_tokens: maxTokens,
-      ...(system && { system }),
-      messages: [{ role: 'user', content: prompt }]
-    })
-  })
-  if (!res.ok) throw new Error(`Server error: ${res.status}`)
-  const data = await res.json()
-  if (data.error) throw new Error(data.error.message || 'API error')
-  return data.content[0].text
+async function api(payload) {
+  const res  = await fetch('/api/claude', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok || data.error) throw new Error(typeof data.error === 'string' ? data.error : 'Could not load feedback. Please try again.')
+  return data
 }
 
-function extract(text, header) {
-  const start = text.indexOf(header)
-  if (start === -1) return ''
-  const lineEnd  = text.indexOf('\n', start) + 1
-  const nextHead = text.indexOf('###', lineEnd)
-  return (nextHead === -1 ? text.slice(lineEnd) : text.slice(lineEnd, nextHead)).trim()
+function hash(s) {
+  let h = 5381
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0
+  return (h >>> 0).toString(36)
 }
 
-// Converts plain text to styled HTML — no markdown library needed
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+}
+
+// Converts plain text to simple HTML (escaped first) — no markdown library needed
 function toHTML(text) {
-  return text
+  return String(text)
     .split('\n')
     .filter(l => l.trim())
     .map(line => {
-      line = line.trim()
-      // Bold **text** or *text*
-      line = line.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-      line = line.replace(/\*(.+?)\*/g, '<em>$1</em>')
-      // Bullet points
-      if (/^[-•]/.test(line)) {
-        return `<p style="padding-left:1.2rem">• ${line.replace(/^[-•]\s*/, '')}</p>`
-      }
-      // Numbered lines
-      if (/^\d+\./.test(line)) {
-        return `<p style="padding-left:1.2rem">${line}</p>`
-      }
+      line = esc(line.trim())
+        .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+        .replace(/(^|[^*])\*([^*\s][^*]*?)\*(?!\*)/g, '$1<em>$2</em>')
+        .replace(/^#+\s*/, '')
+      if (/^[-•*]\s/.test(line)) return `<p style="padding-left:1.2rem">• ${line.replace(/^[-•*]\s*/, '')}</p>`
+      if (/^\d+\./.test(line)) return `<p style="padding-left:1.2rem">${line}</p>`
       return `<p>${line}</p>`
     })
-    .join('')
-}
-
-function toChecklist(text) {
-  return text
-    .split('\n')
-    .filter(l => l.trim())
-    .map(l => `<li>${l.trim()}</li>`)
     .join('')
 }
