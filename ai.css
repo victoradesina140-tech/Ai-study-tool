@@ -703,3 +703,9 @@ body > p.copyright { padding-bottom: 2.4rem; margin-top: .4rem; }
   .theme-toggle { top: 1.2rem; right: 1.2rem; }
   .selection-screen .back-btn, .scores-screen .back-btn { margin-right: 5rem; }
 }
+
+/* Saved uploads list (upload.html) */
+.saved-files { margin-top: 2.4rem; }
+.saved-files h3 { margin-bottom: .4rem; }
+.saved-files .file-preview { margin-top: 1rem; }
+.saved-files .btn-use { padding: .8rem 1.6rem; font-size: 1.4rem; flex: none; }

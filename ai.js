@@ -20,11 +20,27 @@ document.addEventListener('DOMContentLoaded', () => {
   const pearlPrev    = document.getElementById('pearl-prev')
   const pearlNext    = document.getElementById('pearl-next')
 
-  // Key per subject per day — refreshes automatically next day
-  function cacheKey(subject) {
-    const today = new Date().toISOString().split('T')[0]
-    return `pearl_${subject.replace(/\s+/g, '_').toLowerCase()}_${today}`
+  // Topics to rotate through, so the AI doesn't keep giving the same "famous" fact
+  const TOPICS = {
+    Anatomy: ['brachial plexus','rotator cuff','carpal tunnel','femoral triangle','inguinal canal','facial nerve','cavernous sinus','circle of Willis','coronary arteries','portal venous system','pelvic floor','knee ligaments','foot arches','thyroid gland and its blood supply','larynx','mediastinum','diaphragm','kidney relations','spermatic cord','cranial foramina','scalp layers','orbit and extraocular muscles','popliteal fossa','cubital fossa','axilla','hand muscles','spinal cord tracts','embryology of the heart','pharyngeal arches','lymphatic drainage of the breast','gluteal region','ankle joint','temporomandibular joint','parotid gland'],
+    Physiology: ['cardiac cycle','action potential','renal clearance','oxygen-haemoglobin dissociation curve','Frank-Starling law','baroreceptor reflex','acid-base balance','countercurrent mechanism','thyroid hormones','cortisol and stress response','insulin and glucagon','menstrual cycle','pregnancy changes','lung compliance','ventilation-perfusion ratio','synaptic transmission','muscle contraction','pain pathways','sleep physiology','gastric acid secretion','bile and fat digestion','haemostasis and clotting cascade','erythropoiesis','thermoregulation','ADH and water balance','renin-angiotensin-aldosterone system','vision and the retina','hearing and the cochlea','cerebrospinal fluid','exercise physiology','neonatal physiology','calcium homeostasis'],
+    Biochemistry: ['glycolysis','Krebs cycle','electron transport chain','gluconeogenesis','glycogen storage diseases','urea cycle disorders','fatty acid oxidation','ketone bodies','cholesterol synthesis and statins','lipoproteins','purine metabolism and gout','haem synthesis and porphyrias','bilirubin metabolism and jaundice','vitamin B12 and folate','fat-soluble vitamins','enzyme kinetics','DNA replication and repair','transcription and translation','lysosomal storage diseases','G6PD deficiency','sickle cell disease','collagen synthesis','iron metabolism','amino acid disorders such as PKU','insulin signalling','pentose phosphate pathway','alcohol metabolism','tumour markers','liver function tests','cytochrome P450 and drug metabolism','free radicals and antioxidants','hormone receptors and second messengers']
   }
+
+  // Changes every hour. Everyone sees the same topic in the same hour.
+  function hourSlot() { return Math.floor(Date.now() / 3600000) }
+  function topicFor(subject) {
+    const list = TOPICS[subject] || [subject]
+    return list[hourSlot() % list.length]
+  }
+  function cacheKey(subject) {
+    return `pearl_${subject.replace(/\s+/g, '_').toLowerCase()}_h${hourSlot()}`
+  }
+
+  // Remove old cached pearls (old daily keys and past hours) so storage stays small
+  Object.keys(localStorage).forEach(k => {
+    if (k.startsWith('pearl_') && !k.endsWith(`_h${hourSlot()}`)) localStorage.removeItem(k)
+  })
 
   async function loadPearl(subject) {
     pearlSubject.textContent = subject
@@ -48,7 +64,7 @@ document.addEventListener('DOMContentLoaded', () => {
           max_tokens: 200,
           messages: [{
             role:    'user',
-            content: `Give one fascinating, clinically relevant daily fact or pearl about ${subject} for a medical student. Make it specific, memorable, and useful in exams or clinic. Respond with ONLY the fact itself in 2-3 sentences. No title, no prefix, no markdown, no bullet points.`
+            content: `Give one fascinating, clinically relevant fact about ${topicFor(subject)} (${subject}) for a medical student. Make it specific, memorable, and useful in exams or clinic. Do NOT use the recurrent laryngeal nerve or other overused textbook trivia. Respond with ONLY the fact itself in 2-3 sentences. No title, no prefix, no markdown, no bullet points.`
           }]
         })
       })
@@ -82,4 +98,4 @@ document.addEventListener('DOMContentLoaded', () => {
   // Load first pearl on page load
   loadPearl(SUBJECTS[currentIndex])
 
-})
+})

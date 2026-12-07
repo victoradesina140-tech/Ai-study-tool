@@ -63,6 +63,7 @@ document.addEventListener('DOMContentLoaded', () => {
     fileInput.value = ''
     filePreview.classList.add('hidden')
     uploadZone.classList.remove('hidden')
+    renderSaved()
     Object.values(steps).forEach(s => s.classList.add('hidden'))
     proceedBtn.classList.add('hidden')
     showError(genError, '')
@@ -108,14 +109,88 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     uploadZone.querySelector('.upload-title').textContent = 'Drop your file here or click to browse'
 
-    sel.file = file
-    document.getElementById('file-icon').textContent = isImage ? '📷' : '📄'
-    document.getElementById('file-name').textContent = file.name
-    document.getElementById('file-size').textContent = (file.size / (1024 * 1024)).toFixed(2) + ' MB'
+    const record = { name: file.name, size: file.size, isImage, date: Date.now(), payload: sel.payload }
+    saveFile(record).then(renderSaved).catch(err => console.warn('Could not save file:', err))
+    useFile(record)
+  }
+
+  // Show a file (fresh or saved) as the chosen one and move to the tone step
+  function useFile(record) {
+    sel.file    = { name: record.name, size: record.size }
+    sel.payload = record.payload
+    showError(uploadError, '')
+    document.getElementById('file-icon').textContent = record.isImage ? '📷' : '📄'
+    document.getElementById('file-name').textContent = record.name
+    document.getElementById('file-size').textContent = (record.size / (1024 * 1024)).toFixed(2) + ' MB'
     uploadZone.classList.add('hidden')
+    savedBox.classList.add('hidden')
     filePreview.classList.remove('hidden')
     showStep(steps.tone)
   }
+
+  // ── Saved files: kept in IndexedDB on this device (no accounts yet) ──
+  const MAX_SAVED = 10
+  const savedBox  = document.getElementById('saved-files')
+  const savedList = document.getElementById('saved-list')
+
+  function openDB() {
+    return new Promise((resolve, reject) => {
+      if (!window.indexedDB) return reject(new Error('IndexedDB not available'))
+      const req = indexedDB.open('medessay', 1)
+      req.onupgradeneeded = () => req.result.createObjectStore('files', { keyPath: 'name' })
+      req.onsuccess = () => resolve(req.result)
+      req.onerror   = () => reject(req.error)
+    })
+  }
+
+  async function store(mode, fn) {
+    const db = await openDB()
+    return new Promise((resolve, reject) => {
+      const tx  = db.transaction('files', mode)
+      const req = fn(tx.objectStore('files'))
+      tx.oncomplete = () => { db.close(); resolve(req && req.result) }
+      tx.onerror = tx.onabort = () => { db.close(); reject(tx.error) }
+    })
+  }
+
+  const listFiles  = () => store('readonly', s => s.getAll()).then(all => (all || []).sort((a, b) => b.date - a.date))
+  const deleteFile = name => store('readwrite', s => s.delete(name))
+
+  async function saveFile(record) {
+    await store('readwrite', s => s.put(record))   // same file name replaces the old copy
+    const all = await listFiles()
+    for (const old of all.slice(MAX_SAVED)) await deleteFile(old.name)
+  }
+
+  async function renderSaved() {
+    let files = []
+    try { files = await listFiles() } catch (err) { console.warn('Saved files unavailable:', err) }
+    savedList.innerHTML = ''
+    files.forEach(f => {
+      const row = document.createElement('div')
+      row.className = 'file-preview'
+      row.innerHTML = `
+        <div class="file-preview-inner">
+          <span class="file-icon">${f.isImage ? '📷' : '📄'}</span>
+          <div class="file-info">
+            <p class="file-name"></p>
+            <p class="file-size">Saved ${new Date(f.date).toLocaleDateString()}</p>
+          </div>
+          <button class="btn btn-secondary btn-use" type="button">Use</button>
+          <button class="btn-remove" type="button" title="Delete saved file">✕</button>
+        </div>`
+      row.querySelector('.file-name').textContent = f.name
+      row.querySelector('.btn-use').addEventListener('click', () => useFile(f))
+      row.querySelector('.btn-remove').addEventListener('click', async () => {
+        try { await deleteFile(f.name) } catch (err) { console.warn('Delete failed:', err) }
+        renderSaved()
+      })
+      savedList.appendChild(row)
+    })
+    savedBox.classList.toggle('hidden', !files.length || !filePreview.classList.contains('hidden'))
+  }
+
+  renderSaved()
 
   // ── Reading documents in the browser ──
   function loadScript(src) {
