@@ -61,12 +61,25 @@
           <button class="mark-btn" data-size="80">80</button>
           <button class="mark-btn" data-size="100">100</button>
         </div>
+      </div>
+
+      <!-- STEP 4: Timer -->
+      <div class="step hidden" id="step-timer">
+        <h2>Timer</h2>
+        <p class="step-hint">The timer keeps running if you leave the page. When time is up, your answers are submitted automatically.</p>
+        <div class="marks-selector" id="timer-options"></div>
+        <div class="custom-time hidden" id="custom-time">
+          <label for="custom-minutes">Minutes</label>
+          <input type="number" id="custom-minutes" min="1" max="300" step="1" inputmode="numeric" placeholder="e.g. 25">
+        </div>
+        <p class="form-error hidden" id="timer-error"></p>
         <button class="btn btn-primary hidden" id="proceed-btn">Start MCQs →</button>
       </div>
 
     </div>
   </div>
   <script src="session.js"></script>
+  <script src="timer.js"></script>
   <script src="sub.js"></script>
 </body>
 </html>

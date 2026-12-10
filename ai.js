@@ -30,13 +30,19 @@ document.addEventListener('DOMContentLoaded', () => {
   if (mcq && !mcq.marked) {
     const done = mcq.answers.filter(a => a !== null).length
     const subj = mcq.subject ? mcq.subject[0].toUpperCase() + mcq.subject.slice(1) : ''
-    addResume('mcq.html', `${subj} MCQs · ${mcq.topic}`, `${done} of ${mcq.questions.length} answered`)
+    const time = Number.isFinite(mcq.timerEnd) ? ` · ${Timer.leftText(mcq.timerEnd)}` : ''
+    addResume('mcq.html', `${subj} MCQs · ${mcq.topic}`, `${done} of ${mcq.questions.length} answered${time}`)
   }
 
-  const draft = Session.draft()
-  if (draft && !draft.submitted && draft.text.trim() && localStorage.getItem('currentQuestion')) {
-    const n = draft.text.trim().split(/\s+/).length
-    addResume('quiz.html', `Theory answer · ${localStorage.getItem('currentTopic') || 'My Notes'}`, `${n} word${n !== 1 ? 's' : ''} written`)
+  // Theory: shown for an unsubmitted draft, or for a running timer even if nothing is typed yet
+  const draft   = Session.draft()
+  const tclock  = Session.get(Session.KEYS.clock)
+  const running = tclock && tclock.qid === Session.questionId() && Number.isFinite(tclock.end) && !tclock.done
+  const typing  = draft && !draft.submitted && draft.text.trim()
+  if ((typing || running) && localStorage.getItem('currentQuestion')) {
+    const n = typing ? draft.text.trim().split(/\s+/).length : 0
+    const meta = [typing ? `${n} word${n !== 1 ? 's' : ''} written` : 'Not started', running ? Timer.leftText(tclock.end) : ''].filter(Boolean).join(' · ')
+    addResume('quiz.html', `Theory answer · ${localStorage.getItem('currentTopic') || 'My Notes'}`, meta)
   }
 
   // ── Daily Clinical Pearl ──

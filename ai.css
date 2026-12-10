@@ -396,6 +396,35 @@ a  { text-decoration: none; color: inherit; }
 .mark-btn:hover { border-color: var(--gold); }
 .mark-btn.selected { background: var(--gold); border-color: var(--gold); color: var(--on-gold); }
 
+/* Timer choice (sub.html, upload.html) */
+.custom-time { display: flex; align-items: center; gap: 1rem; margin: -1.2rem 0 2.4rem; }
+.custom-time label { color: var(--t2); font-size: 1.5rem; font-weight: 500; }
+.custom-time input {
+  width: 11rem; padding: 1rem 1.2rem;
+  background: var(--bg-card); color: var(--t1);
+  border: 1px solid var(--border-hi); border-radius: var(--r-sm);
+  font-family: var(--ff); font-size: 1.6rem;
+}
+.custom-time input:focus { outline: none; border-color: var(--cyan); }
+#timer-error { margin: -1.2rem 0 2rem; }
+
+/* Countdown (mcq.html, quiz.html): stays at the top of the screen while scrolling */
+.timer-bar {
+  position: sticky; top: 1.2rem; z-index: 50;
+  align-self: center;
+  display: inline-flex; align-items: center; gap: .6rem;
+  padding: .7rem 1.8rem;
+  background: var(--bg-card); color: var(--t1);
+  border: 1px solid var(--border-hi); border-radius: 99px;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, .25);
+  font-size: 1.7rem; font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.timer-bar.timer-warn {
+  color: var(--red); border-color: var(--red);
+  background: linear-gradient(var(--red-soft), var(--red-soft)), var(--bg-card);
+}
+
 /* ── Upload zone (upload.html) ── */
 .upload-zone {
   display: flex; flex-direction: column; align-items: center; gap: .6rem;

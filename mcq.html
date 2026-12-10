@@ -20,6 +20,8 @@
         <span class="marks-tag" id="display-marks">20 marks</span>
       </div>
 
+      <div class="timer-bar hidden" id="timer-bar" role="timer" aria-label="Time left">⏱ <span id="timer">00:00</span></div>
+
       <div class="loading" id="loading">
         <div class="spinner"></div>
         <p id="loading-text">Setting your questions…</p>
@@ -32,7 +34,7 @@
       </div>
 
       <div class="score-banner hidden" id="score-banner">
-        <p class="score-label">Your Score</p>
+        <p class="score-label" id="score-label">Your Score</p>
         <h1 class="score-display">
           <span id="score-earned">0</span><span class="score-slash">/</span><span id="score-total">0</span>
         </h1>
@@ -55,6 +57,7 @@
     </div>
   </div>
   <script src="session.js"></script>
+  <script src="timer.js"></script>
   <script src="mcq.js"></script>
 </body>
 </html>
