@@ -7,6 +7,38 @@ document.addEventListener('DOMContentLoaded', () => {
   set('total-score',     localStorage.getItem('avgScore')       || '—')
   set('streak',          localStorage.getItem('streak')         || '0')
 
+  // ── Continue where you left off ──
+  const resumeList = document.getElementById('resume-list')
+
+  // Built with textContent: topic names can come from uploaded file names
+  function addResume(href, title, meta) {
+    const card = document.createElement('a')
+    card.className = 'resume-card'
+    card.href = href
+    const parts = [['section-label', 'Continue where you left off'], ['resume-title', title], ['resume-meta', meta]]
+    parts.forEach(([cls, text]) => {
+      const el = document.createElement('span')
+      el.className = cls
+      el.textContent = text
+      card.appendChild(el)
+    })
+    resumeList.appendChild(card)
+    resumeList.classList.remove('hidden')
+  }
+
+  const mcq = Session.mcq()
+  if (mcq && !mcq.marked) {
+    const done = mcq.answers.filter(a => a !== null).length
+    const subj = mcq.subject ? mcq.subject[0].toUpperCase() + mcq.subject.slice(1) : ''
+    addResume('mcq.html', `${subj} MCQs · ${mcq.topic}`, `${done} of ${mcq.questions.length} answered`)
+  }
+
+  const draft = Session.draft()
+  if (draft && !draft.submitted && draft.text.trim() && localStorage.getItem('currentQuestion')) {
+    const n = draft.text.trim().split(/\s+/).length
+    addResume('quiz.html', `Theory answer · ${localStorage.getItem('currentTopic') || 'My Notes'}`, `${n} word${n !== 1 ? 's' : ''} written`)
+  }
+
   // ── Daily Clinical Pearl ──
   const SUBJECTS = [
     'Anatomy', 'Physiology', 'Biochemistry',

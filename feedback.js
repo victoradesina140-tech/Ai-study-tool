@@ -9,10 +9,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   const topic    = localStorage.getItem('currentTopic')     || ''
   const words    = localStorage.getItem('currentWords')     || ''
   const answer   = localStorage.getItem('studentAnswer')    || ''
+  const attempt  = localStorage.getItem('theoryAttempt')    || ''   // set by quiz.js on each submit
   const $ = id => document.getElementById(id)
 
   // The same question is always marked with the same rubric (Try Again, refresh, model answer)
-  const rubricKey = 'rubric:' + hash(question + '|' + marks)
+  const rubricKey = 'rubric:' + Session.hash(question + '|' + marks)
   const cachedRubric = () => { try { return JSON.parse(localStorage.getItem(rubricKey)) } catch { return null } }
   const saveRubric = r => { try { if (Array.isArray(r)) localStorage.setItem(rubricKey, JSON.stringify(r)) } catch {} }
   const base = () => ({ question, marks, keywords, subject, topic, tone, words, rubric: cachedRubric() || undefined })
@@ -20,9 +21,17 @@ document.addEventListener('DOMContentLoaded', async () => {
   setVisible(false)
 
   try {
-    const data = await api({ mode: 'mark', ...base(), answer })
-    saveRubric(data.rubric)
-    show(data.result)
+    // A refresh shows the result this submission already got: no second AI call, no duplicate score
+    const saved = Session.get(Session.KEYS.result)
+    if (attempt && saved && saved.attempt === attempt && saved.result && Array.isArray(saved.result.points)) {
+      show(saved.result)
+    } else {
+      const data = await api({ mode: 'mark', ...base(), answer })
+      saveRubric(data.rubric)
+      if (attempt) Session.set(Session.KEYS.result, { attempt, result: data.result })
+      show(data.result)
+      saveScore(data.result.score, data.result.marks)
+    }
     if (!answer) $('model-answer-btn').click()   // blank answer: show the model answer straight away
   } catch (err) {
     console.error('Feedback API error:', err)
@@ -58,7 +67,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     $('motivation-line').textContent = [r.summary, r.motivation].filter(Boolean).join(' ')
     displayScore(r.score, r.marks)
-    saveScore(r.score, r.marks)
     setVisible(true)
   }
 
@@ -85,9 +93,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     btn.textContent = 'Loading…'
     try {
-      const data = await api({ mode: 'model', ...base() })
-      saveRubric(data.rubric)
-      $('model-answer-content').innerHTML = toHTML(data.modelAnswer)
+      // The model answer belongs to the question, so it is fetched once and reused after a refresh or Try Again
+      const qid   = Session.questionId()
+      const saved = Session.get(Session.KEYS.model)
+      let text
+      if (saved && saved.qid === qid && typeof saved.text === 'string' && saved.text) {
+        text = saved.text
+      } else {
+        const data = await api({ mode: 'model', ...base() })
+        saveRubric(data.rubric)
+        text = data.modelAnswer
+        Session.set(Session.KEYS.model, { qid, text })
+      }
+      $('model-answer-content').innerHTML = toHTML(text)
       section.classList.remove('hidden')
       section.scrollIntoView({ behavior: 'smooth', block: 'start' })
       btn.textContent = 'Hide Model Answer'
@@ -99,6 +117,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   $('try-again-btn').addEventListener('click', () => {
     localStorage.removeItem('studentAnswer')
+    Session.clear(Session.KEYS.draft)   // a fresh attempt starts with an empty answer box
     window.location.href = 'quiz.html'
   })
 
@@ -126,12 +145,6 @@ async function api(payload) {
   const data = await res.json().catch(() => ({}))
   if (!res.ok || data.error) throw new Error(typeof data.error === 'string' ? data.error : 'Could not load feedback. Please try again.')
   return data
-}
-
-function hash(s) {
-  let h = 5381
-  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0
-  return (h >>> 0).toString(36)
 }
 
 function esc(s) {

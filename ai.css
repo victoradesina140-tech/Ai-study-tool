@@ -249,6 +249,24 @@ a  { text-decoration: none; color: inherit; }
 .stats-bar { background: var(--bg-card) var(--tint-cyan); }
 .stat-label  { font-size: 1.2rem; color: var(--t3); font-weight: 500; }
 
+/* Continue where you left off (home) */
+.resume-list { display: flex; flex-direction: column; gap: 1rem; width: 100%; max-width: 36rem; }
+.resume-card {
+  display: flex; flex-direction: column; gap: .2rem;
+  padding: 1.4rem 1.8rem;
+  text-align: left;
+  background: var(--bg-card);
+  border: 1px solid var(--border-hi);
+  border-left: 3px solid var(--gold);
+  border-radius: var(--r-md);
+  box-shadow: var(--sh);
+  transition: background .15s ease, border-color .15s ease;
+}
+.resume-card:hover { background: var(--bg-hover); border-color: var(--gold); }
+.resume-card .section-label { color: var(--gold-text); }
+.resume-title { color: var(--t1); font-size: 1.6rem; font-weight: 600; overflow-wrap: anywhere; }
+.resume-meta  { color: var(--t2); font-size: 1.35rem; }
+
 .daily-pearl {
   position: relative; width: 100%;
   padding: 2.2rem 2.4rem 1.8rem;

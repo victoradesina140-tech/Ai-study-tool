@@ -1,11 +1,16 @@
 // mcq.js — Topic MCQs: generate N questions in batches, answer, mark locally
+// The set, the answers and the marked state are saved after every change (session.js),
+// so a refresh or "Continue" from the home page carries on exactly where the student left off.
 document.addEventListener('DOMContentLoaded', () => {
 
   const SIZES   = [20, 40, 60, 80, 100]
   const BATCH   = 10
-  const subject = localStorage.getItem('mcqSubject')
-  const topic   = localStorage.getItem('mcqTopic')
-  const size    = parseInt(localStorage.getItem('mcqSize'))
+
+  // A saved set always wins over the selection from sub.html (sub.html clears it when a new set is started)
+  const saved   = (s => (s && SIZES.includes(s.size) ? s : null))(Session.mcq())
+  const subject = saved ? saved.subject : localStorage.getItem('mcqSubject')
+  const topic   = saved ? saved.topic   : localStorage.getItem('mcqTopic')
+  const size    = saved ? saved.size    : parseInt(localStorage.getItem('mcqSize'))
 
   if (!subject || !topic || !SIZES.includes(size)) {
     window.location.href = 'sub.html'
@@ -28,15 +33,29 @@ document.addEventListener('DOMContentLoaded', () => {
   const historyKey = `mcq_asked_${subject}_${topic}`.replace(/\s+/g, '_').toLowerCase()
   let questions = []
   let answers   = []
+  let marked    = false
 
   $('retry-btn').addEventListener('click', start)
-  $('partial-btn').addEventListener('click', render)
+  $('partial-btn').addEventListener('click', begin)
   $('new-set-btn').addEventListener('click', start)
   $('submit-btn').addEventListener('click', mark)
 
-  start()
+  if (saved) {
+    questions = saved.questions
+    answers   = saved.answers.map(a => (Number.isInteger(a) && a >= 0 && a <= 3 ? a : null))
+    marked    = saved.marked === true
+    render()
+    if (marked) showMarks()
+  } else {
+    start()
+  }
+
+  function persist() {
+    Session.set(Session.KEYS.mcq, { subject, topic, size, questions, answers, marked, updated: Date.now() })
+  }
 
   async function start() {
+    Session.clear(Session.KEYS.mcq)   // a new set replaces the old one
     show('loading')
     window.scrollTo(0, 0)
     questions = []
@@ -73,7 +92,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (questions.length) {
       localStorage.setItem(historyKey, JSON.stringify(questions.map(q => q.question).concat(asked).slice(0, 200)))
     }
-    if (questions.length >= size) return render()
+    if (questions.length >= size) return begin()
 
     // Partial set: let the student start with what we have instead of losing it
     $('mcq-error-text').textContent = questions.length >= 5
@@ -115,15 +134,23 @@ document.addEventListener('DOMContentLoaded', () => {
     return data.questions
   }
 
+  // A freshly generated set: nothing answered yet. Saved straight away so a refresh never regenerates it.
+  function begin() {
+    answers = new Array(questions.length).fill(null)
+    marked  = false
+    persist()
+    render()
+  }
+
+  // Draws the questions, with any saved answers already selected
   function render() {
     $('display-marks').textContent = `${questions.length} marks`
-    answers = new Array(questions.length).fill(null)
     $('mcq-list').innerHTML = questions.map((q, i) => `
       <li class="mcq-item" data-i="${i}">
         <p class="mcq-stem"><span class="mcq-num">${i + 1}.</span> ${esc(q.question)}</p>
         <div class="mcq-options">
           ${q.options.map((o, j) => `
-            <button type="button" class="mcq-option" data-q="${i}" data-o="${j}">
+            <button type="button" class="mcq-option${answers[i] === j ? ' selected' : ''}" data-q="${i}" data-o="${j}">
               <span class="mcq-letter">${'ABCD'[j]}</span><span>${esc(o)}</span>
             </button>`).join('')}
         </div>
@@ -140,6 +167,7 @@ document.addEventListener('DOMContentLoaded', () => {
     answers[qi] = +btn.dataset.o
     btn.parentElement.querySelectorAll('.mcq-option').forEach(b => b.classList.toggle('selected', b === btn))
     updateProgress()
+    persist()
   })
 
   function updateProgress() {
@@ -151,6 +179,16 @@ document.addEventListener('DOMContentLoaded', () => {
     const unanswered = answers.filter(a => a === null).length
     if (unanswered && !confirm(`You have ${unanswered} unanswered question${unanswered > 1 ? 's' : ''}. Submit anyway?`)) return
 
+    // Saved as marked before the score is recorded, so a refresh shows the result without counting it twice
+    marked = true
+    persist()
+    const score = showMarks()
+    saveScore(score, questions.length, Math.round((score / questions.length) * 100))
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  // Colours every answer and shows the score banner. Also redraws a set that was marked before a refresh.
+  function showMarks() {
     let score = 0
     document.querySelectorAll('.mcq-item').forEach(item => {
       const i = +item.dataset.i
@@ -178,11 +216,10 @@ document.addEventListener('DOMContentLoaded', () => {
       pct >= 50 ? 'Fair — review the ones you missed' :
                   'Needs revision — revisit this topic'
 
-    saveScore(score, questions.length, pct)
     $('score-banner').classList.remove('hidden')
     $('mcq-actions').classList.add('hidden')
     $('after-actions').classList.remove('hidden')
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+    return score
   }
 
   function saveScore(score, total, pct) {

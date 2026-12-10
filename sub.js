@@ -83,6 +83,15 @@ document.addEventListener('DOMContentLoaded', () => {
   // Proceed
   proceedBtn.addEventListener('click', () => {
     if (!sel.subject || !sel.topic || !sel.size) return
+
+    // Starting here always begins a new set, so warn before replacing one the student has started answering
+    const open = Session.mcq()
+    if (open && !open.marked) {
+      const done = open.answers.filter(a => a !== null).length
+      if (done && !confirm(`You have an unfinished ${open.topic} set (${done} of ${open.questions.length} answered). Start a new set and lose it?`)) return
+    }
+    Session.clear(Session.KEYS.mcq)
+
     localStorage.setItem('mcqSubject', sel.subject)
     localStorage.setItem('mcqTopic',   sel.topic)
     localStorage.setItem('mcqSize',    sel.size)
