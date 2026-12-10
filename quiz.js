@@ -33,20 +33,40 @@ document.addEventListener('DOMContentLoaded', () => {
   // ── Answer interactions ──
   const textarea  = $('student-answer')
   const wordCount = $('word-count')
+  const qid       = Session.questionId()
 
-  textarea.addEventListener('input', () => {
+  // The draft is saved on every keystroke and tied to this question, so a refresh restores it
+  const saveDraft = (submitted = false) =>
+    Session.set(Session.KEYS.draft, { qid, text: textarea.value, submitted, updated: Date.now() })
+
+  function updateCount() {
     const n = textarea.value.trim() ? textarea.value.trim().split(/\s+/).length : 0
     wordCount.textContent = `${n} word${n !== 1 ? 's' : ''}`
+  }
+
+  const draft = Session.draft()
+  if (draft) {
+    textarea.value = draft.text
+    updateCount()
+  }
+
+  textarea.addEventListener('input', () => {
+    updateCount()
+    saveDraft()
   })
 
   $('clear-btn').addEventListener('click', () => {
     textarea.value = ''
-    wordCount.textContent = '0 words'
+    updateCount()
+    Session.clear(Session.KEYS.draft)
     textarea.focus()
   })
 
   $('submit-btn').addEventListener('click', () => {
     localStorage.setItem('studentAnswer', textarea.value.trim())
+    // A new id per submission: feedback.html marks it once, and a refresh there reuses that result
+    localStorage.setItem('theoryAttempt', Date.now().toString(36) + Math.random().toString(36).slice(2, 6))
+    saveDraft(true)
     window.location.href = 'feedback.html'
   })
 
