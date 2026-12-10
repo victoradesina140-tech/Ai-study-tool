@@ -21,8 +21,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const steps = {
     tone:  document.getElementById('step-tone'),
-    marks: document.getElementById('step-marks')
+    marks: document.getElementById('step-marks'),
+    timer: document.getElementById('step-timer')
   }
+  let timerPicker = null
   const proceedBtn  = document.getElementById('proceed-btn')
   const uploadZone  = document.getElementById('upload-zone')
   const fileInput   = document.getElementById('file-input')
@@ -292,25 +294,46 @@ document.addEventListener('DOMContentLoaded', () => {
       card.classList.add('selected')
       sel.tone = card.dataset.tone
       sel.marks = null
-      document.querySelectorAll('.mark-btn').forEach(b => b.classList.remove('selected'))
+      document.querySelectorAll('[data-marks]').forEach(b => b.classList.remove('selected'))
+      steps.timer.classList.add('hidden')
       proceedBtn.classList.add('hidden')
       showStep(steps.marks)
     })
   })
 
   // ── Step 3: Marks ──
-  document.querySelectorAll('.mark-btn').forEach(btn => {
+  document.querySelectorAll('[data-marks]').forEach(btn => {
     btn.addEventListener('click', () => {
-      document.querySelectorAll('.mark-btn').forEach(b => b.classList.remove('selected'))
+      document.querySelectorAll('[data-marks]').forEach(b => b.classList.remove('selected'))
       btn.classList.add('selected')
       sel.marks = btn.dataset.marks
-      proceedBtn.classList.remove('hidden')
+      proceedBtn.classList.add('hidden')
+      showError(genError, '')
+
+      // ── Step 4: Timer (rebuilt each time, because the suggested time follows the marks: 1.5 min per mark) ──
+      const suggested = Math.ceil(parseInt(sel.marks) * 1.5)
+      timerPicker = Timer.picker({
+        options:     document.getElementById('timer-options'),
+        customBox:   document.getElementById('custom-time'),
+        customInput: document.getElementById('custom-minutes'),
+        error:       document.getElementById('timer-error')
+      }, {
+        suggestedLabel:   `${suggested} min (suggested)`,
+        suggestedSetting: { mode: 'fixed', minutes: suggested },
+        suggestedMinutes: suggested,
+        presets:          [5, 10, 15, 20, 30, 45],
+        max:              180,
+        onPick:           () => proceedBtn.classList.remove('hidden')
+      })
+      showStep(steps.timer)
     })
   })
 
   // ── Proceed — send file to API ──
   proceedBtn.addEventListener('click', async () => {
-    if (!sel.payload || !sel.tone || !sel.marks) return
+    if (!sel.payload || !sel.tone || !sel.marks || !timerPicker) return
+    const timer = timerPicker.get()
+    if (!timer) return
 
     proceedBtn.textContent = 'Reading your notes…'
     proceedBtn.disabled    = true
@@ -339,6 +362,8 @@ document.addEventListener('DOMContentLoaded', () => {
       localStorage.setItem('uploadSummary',   t.summary || '')
       localStorage.setItem('uploadTeaching',  t.teaching || '')
       localStorage.removeItem('studentAnswer')
+      localStorage.setItem('theoryTimer', JSON.stringify(timer))
+      Session.clear(Session.KEYS.clock)   // a new question gets a fresh timer when it first appears
 
       window.location.href = 'quiz.html'
 

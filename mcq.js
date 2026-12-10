@@ -35,10 +35,17 @@ document.addEventListener('DOMContentLoaded', () => {
   let answers   = []
   let marked    = false
 
+  // Timer: the setting chosen on sub.html. The end time is fixed when a set is first shown and saved with it,
+  // so the countdown keeps running while the page is closed and is still right after a refresh.
+  const timerSetting = saved ? (saved.timer || { mode: 'off' }) : readJson('mcqTimer', { mode: 'off' })
+  let timerEnd = saved && Number.isFinite(saved.timerEnd) ? saved.timerEnd : null
+  let timedOut = saved ? saved.timedOut === true : false
+  let clock    = null
+
   $('retry-btn').addEventListener('click', start)
   $('partial-btn').addEventListener('click', begin)
   $('new-set-btn').addEventListener('click', start)
-  $('submit-btn').addEventListener('click', mark)
+  $('submit-btn').addEventListener('click', () => mark(false))
 
   if (saved) {
     questions = saved.questions
@@ -46,15 +53,33 @@ document.addEventListener('DOMContentLoaded', () => {
     marked    = saved.marked === true
     render()
     if (marked) showMarks()
+    else startClock()   // if the time ran out while the page was closed, this submits straight away
   } else {
     start()
   }
 
   function persist() {
-    Session.set(Session.KEYS.mcq, { subject, topic, size, questions, answers, marked, updated: Date.now() })
+    Session.set(Session.KEYS.mcq, {
+      subject, topic, size, questions, answers, marked,
+      timer: timerSetting, timerEnd, timedOut,
+      updated: Date.now()
+    })
+  }
+
+  function startClock() {
+    stopClock()
+    if (!timerEnd) return
+    clock = Timer.run($('timer-bar'), $('timer'), timerEnd, () => mark(true))
+  }
+
+  function stopClock() {
+    if (clock) clock.stop()
+    clock = null
+    $('timer-bar').classList.add('hidden')
   }
 
   async function start() {
+    stopClock()
     Session.clear(Session.KEYS.mcq)   // a new set replaces the old one
     show('loading')
     window.scrollTo(0, 0)
@@ -135,11 +160,16 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // A freshly generated set: nothing answered yet. Saved straight away so a refresh never regenerates it.
+  // The clock starts here, once the questions are on screen (not while they are being generated).
   function begin() {
-    answers = new Array(questions.length).fill(null)
-    marked  = false
+    answers  = new Array(questions.length).fill(null)
+    marked   = false
+    timedOut = false
+    const mins = Timer.minutes(timerSetting, questions.length)
+    timerEnd = mins ? Date.now() + mins * 60000 : null
     persist()
     render()
+    startClock()
   }
 
   // Draws the questions, with any saved answers already selected
@@ -175,12 +205,19 @@ document.addEventListener('DOMContentLoaded', () => {
     $('mcq-progress').textContent = `${done} of ${questions.length} answered`
   }
 
-  function mark() {
-    const unanswered = answers.filter(a => a === null).length
-    if (unanswered && !confirm(`You have ${unanswered} unanswered question${unanswered > 1 ? 's' : ''}. Submit anyway?`)) return
+  // auto = true when the timer ran out: no confirmation, unanswered questions just score 0
+  function mark(auto) {
+    if (marked) return
+    if (!auto) {
+      const unanswered = answers.filter(a => a === null).length
+      if (unanswered && !confirm(`You have ${unanswered} unanswered question${unanswered > 1 ? 's' : ''}. Submit anyway?`)) return
+      if (marked) return   // the timer may have submitted while the confirm box was open
+    }
+    stopClock()
 
     // Saved as marked before the score is recorded, so a refresh shows the result without counting it twice
-    marked = true
+    marked   = true
+    timedOut = auto === true
     persist()
     const score = showMarks()
     saveScore(score, questions.length, Math.round((score / questions.length) * 100))
@@ -208,6 +245,7 @@ document.addEventListener('DOMContentLoaded', () => {
     })
 
     const pct = Math.round((score / questions.length) * 100)
+    $('score-label').textContent  = timedOut ? '⏰ Time’s up · Your Score' : 'Your Score'
     $('score-earned').textContent = score
     $('score-total').textContent  = questions.length
     $('score-summary').textContent =

@@ -25,10 +25,12 @@ document.addEventListener('DOMContentLoaded', () => {
   const sel = { subject: null, topic: null, size: null }
   const steps = {
     topic: document.getElementById('step-topic'),
-    size:  document.getElementById('step-size')
+    size:  document.getElementById('step-size'),
+    timer: document.getElementById('step-timer')
   }
   const proceedBtn = document.getElementById('proceed-btn')
   const topicList  = document.getElementById('topic-list')
+  let timerPicker  = null
 
   function showStep(el) {
     el.classList.remove('hidden')
@@ -36,7 +38,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function hideFrom(key) {
-    const order = ['topic', 'size']
+    const order = ['topic', 'size', 'timer']
     order.slice(order.indexOf(key)).forEach(k => steps[k].classList.add('hidden'))
     proceedBtn.classList.add('hidden')
   }
@@ -76,13 +78,32 @@ document.addEventListener('DOMContentLoaded', () => {
       document.querySelectorAll('[data-size]').forEach(b => b.classList.remove('selected'))
       btn.classList.add('selected')
       sel.size = btn.dataset.size
-      proceedBtn.classList.remove('hidden')
+      hideFrom('timer')
+
+      // Step 4 — Timer (rebuilt each time, because the suggested time follows the number of questions)
+      const n = parseInt(sel.size)
+      timerPicker = Timer.picker({
+        options:     document.getElementById('timer-options'),
+        customBox:   document.getElementById('custom-time'),
+        customInput: document.getElementById('custom-minutes'),
+        error:       document.getElementById('timer-error')
+      }, {
+        suggestedLabel:   `${n} min (1 per question)`,
+        suggestedSetting: { mode: 'perq' },
+        suggestedMinutes: n,
+        presets:          [10, 15, 30, 45, 60],
+        max:              Timer.MAX_MINUTES,
+        onPick:           () => proceedBtn.classList.remove('hidden')
+      })
+      showStep(steps.timer)
     })
   })
 
   // Proceed
   proceedBtn.addEventListener('click', () => {
-    if (!sel.subject || !sel.topic || !sel.size) return
+    if (!sel.subject || !sel.topic || !sel.size || !timerPicker) return
+    const timer = timerPicker.get()
+    if (!timer) return
 
     // Starting here always begins a new set, so warn before replacing one the student has started answering
     const open = Session.mcq()
@@ -95,6 +116,7 @@ document.addEventListener('DOMContentLoaded', () => {
     localStorage.setItem('mcqSubject', sel.subject)
     localStorage.setItem('mcqTopic',   sel.topic)
     localStorage.setItem('mcqSize',    sel.size)
+    localStorage.setItem('mcqTimer',   JSON.stringify(timer))
     window.location.href = 'mcq.html'
   })
 

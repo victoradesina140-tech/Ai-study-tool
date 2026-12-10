@@ -62,12 +62,42 @@ document.addEventListener('DOMContentLoaded', () => {
     textarea.focus()
   })
 
-  $('submit-btn').addEventListener('click', () => {
+  // ── Timer ──
+  // One clock per attempt at this question: created the first time the question appears, kept across
+  // refreshes (it keeps running while the page is closed), finished on submit, reset by Try Again or a new question.
+  let timerState = Session.get(Session.KEYS.clock)
+  if (!timerState || timerState.qid !== qid) {
+    let setting = null
+    try { setting = JSON.parse(localStorage.getItem('theoryTimer')) } catch {}
+    const mins = Timer.minutes(setting)
+    timerState = { qid, end: mins ? Date.now() + mins * 60000 : null, done: false }
+    Session.set(Session.KEYS.clock, timerState)
+  }
+
+  let clock = null
+  let submitted = false
+
+  // auto = true when the timer ran out: whatever is in the box is submitted as it is
+  function submit(auto) {
+    if (submitted) return
+    submitted = true
+    if (clock) clock.stop()
+    if (auto) textarea.readOnly = true
+
     localStorage.setItem('studentAnswer', textarea.value.trim())
     // A new id per submission: feedback.html marks it once, and a refresh there reuses that result
-    localStorage.setItem('theoryAttempt', Date.now().toString(36) + Math.random().toString(36).slice(2, 6))
+    const attempt = Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
+    localStorage.setItem('theoryAttempt', attempt)
     saveDraft(true)
+    Session.set(Session.KEYS.clock, { ...timerState, done: true, autoAttempt: auto ? attempt : null })
     window.location.href = 'feedback.html'
-  })
+  }
+
+  $('submit-btn').addEventListener('click', () => submit(false))
+
+  // If the time ran out while the page was closed, this submits straight away
+  if (Number.isFinite(timerState.end) && !timerState.done) {
+    clock = Timer.run($('timer-bar'), $('timer'), timerState.end, () => submit(true))
+  }
 
 })

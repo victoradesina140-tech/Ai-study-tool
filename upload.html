@@ -83,6 +83,18 @@
           <button class="mark-btn" data-marks="15">15 marks</button>
           <button class="mark-btn" data-marks="20">20 marks</button>
         </div>
+      </div>
+
+      <!-- STEP 4: Timer (hidden until marks chosen) -->
+      <div class="step hidden" id="step-timer">
+        <h2>Timer</h2>
+        <p class="step-hint">The timer starts when your question appears and keeps running if you leave the page. When time is up, your answer is submitted automatically.</p>
+        <div class="marks-selector" id="timer-options"></div>
+        <div class="custom-time hidden" id="custom-time">
+          <label for="custom-minutes">Minutes</label>
+          <input type="number" id="custom-minutes" min="1" max="180" step="1" inputmode="numeric" placeholder="e.g. 25">
+        </div>
+        <p class="form-error hidden" id="timer-error"></p>
         <button class="btn btn-primary hidden" id="proceed-btn">
           Generate Question →
         </button>
@@ -91,6 +103,8 @@
 
     </div>
   </div>
+  <script src="session.js"></script>
+  <script src="timer.js"></script>
   <script src="upload.js"></script>
 </body>
 </html>

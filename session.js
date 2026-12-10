@@ -5,7 +5,8 @@ const Session = {
     mcq:    'mcqSession',     // current MCQ set: questions, answers, marked
     draft:  'theoryDraft',    // theory answer being typed, tied to its question
     result: 'theoryResult',   // marking result for the latest theory submission
-    model:  'theoryModel'     // model answer for the current theory question
+    model:  'theoryModel',    // model answer for the current theory question
+    clock:  'theoryClock'     // theory timer: end time for the current attempt at the current question
   },
 
   get(key) {

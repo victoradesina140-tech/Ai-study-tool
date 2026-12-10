@@ -20,6 +20,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   setVisible(false)
 
+  // Answers the timer submitted get a "Time's up" label
+  const clockState = Session.get(Session.KEYS.clock)
+  if (attempt && clockState && clockState.autoAttempt === attempt) $('score-label').textContent = '⏰ Time’s up · Your Score'
+
   try {
     // A refresh shows the result this submission already got: no second AI call, no duplicate score
     const saved = Session.get(Session.KEYS.result)
@@ -118,6 +122,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   $('try-again-btn').addEventListener('click', () => {
     localStorage.removeItem('studentAnswer')
     Session.clear(Session.KEYS.draft)   // a fresh attempt starts with an empty answer box
+    Session.clear(Session.KEYS.clock)   // ...and a fresh timer
     window.location.href = 'quiz.html'
   })
 
