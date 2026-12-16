@@ -44,17 +44,23 @@
         <p id="question-text"></p>
       </div>
 
-      <!-- Uploaded File Summary / Teaching -->
-      <div class="upload-teaching-box hidden" id="upload-teaching-box">
-        <div class="teaching-card">
-          <p class="question-label">Study Summary</p>
-          <p id="upload-summary"></p>
+      <!-- Uploaded File Summary / Teaching: closed by default so it does not push the answer box down -->
+      <details class="study-notes hidden" id="upload-teaching-box">
+        <summary>
+          <span class="study-notes-title">📖 Study notes from your files</span>
+          <span class="study-notes-hint">Summary and simplified teaching. Tap to open — try answering first for better practice.</span>
+        </summary>
+        <div class="upload-teaching-box">
+          <div class="teaching-card">
+            <p class="question-label">Study Summary</p>
+            <p id="upload-summary"></p>
+          </div>
+          <div class="teaching-card">
+            <p class="question-label">Simplified Teaching</p>
+            <p id="upload-teaching"></p>
+          </div>
         </div>
-        <div class="teaching-card">
-          <p class="question-label">Simplified Teaching</p>
-          <p id="upload-teaching"></p>
-        </div>
-      </div>
+      </details>
 
       <p class="ai-note">AI can make mistakes. Check important facts with your lecture notes.</p>
       <!-- Answer (hidden until ready) -->

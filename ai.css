@@ -499,6 +499,30 @@ a  { text-decoration: none; color: inherit; }
   color: var(--t1); line-height: 1.65; margin: 0; white-space: pre-line;
 }
 
+/* Study notes: one tappable bar until opened */
+.study-notes {
+  background: var(--bg-card); border: 1px solid var(--border);
+  border-radius: var(--r-md); box-shadow: var(--sh);
+}
+.study-notes > summary {
+  list-style: none; cursor: pointer;
+  display: flex; flex-direction: column; gap: .3rem;
+  padding: 1.4rem 4.4rem 1.4rem 1.8rem; position: relative;
+  border-radius: var(--r-md);
+}
+.study-notes > summary::-webkit-details-marker { display: none; }
+.study-notes > summary::after {
+  content: '▾'; position: absolute; right: 1.8rem; top: 50%; transform: translateY(-50%);
+  color: var(--cyan); font-size: 1.8rem; transition: transform .15s ease;
+}
+.study-notes[open] > summary::after { transform: translateY(-50%) rotate(180deg); }
+.study-notes > summary:hover { background: var(--cyan-soft); }
+.study-notes > summary:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.study-notes-title { color: var(--t1); font-weight: 600; font-size: 1.5rem; }
+.study-notes-hint  { color: var(--t3); font-size: 1.3rem; }
+.study-notes .upload-teaching-box { padding: 0 1.2rem 1.2rem; }
+.study-notes .teaching-card { box-shadow: none; background: var(--bg-2); }
+
 .upload-teaching-box { display: grid; grid-template-columns: 1fr 1fr; gap: 1.2rem; }
 .teaching-card {
   background: var(--bg-card); border: 1px solid var(--border);
