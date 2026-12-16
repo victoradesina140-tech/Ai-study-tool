@@ -149,12 +149,13 @@ async function callGemini({ prompt, images, json, maxTokens, temperature }) {
   return text
 }
 
-// Tries each configured provider in turn; the first one that answers wins
+// Tries each configured provider in turn; the first one that answers wins.
+// opts.prefer = 'gemini' tries Gemini first (it reads handwriting better); the others stay as backups.
 async function callAI(opts) {
-  const providers = []
   // Groq's free tier limits tokens per minute per model, so a second Groq model and Gemini act as backups
-  if (GROQ_KEY)   providers.push(o => callGroq(o, 0), o => callGroq(o, 1))
-  if (GEMINI_KEY) providers.push(callGemini)
+  const groq   = GROQ_KEY   ? [o => callGroq(o, 0), o => callGroq(o, 1)] : []
+  const gemini = GEMINI_KEY ? [callGemini] : []
+  const providers = opts.prefer === 'gemini' ? [...gemini, ...groq] : [...groq, ...gemini]
   if (!providers.length) throw new AIError('config', 500, 'No GROQ_API_KEY or GEMINI_API_KEY set on the server')
   let lastErr
   for (const call of providers) {
@@ -446,6 +447,41 @@ Respond with ONLY this JSON object:
         .filter(validMcq).slice(0, count).map(shuffleOptions)
       if (!questions.length) return reply(502, { error: 'Could not generate questions. Please try again.' })
       return reply(200, { questions })
+    }
+
+    // ── TRANSCRIBE MODE — photos of a handwritten answer → text the student checks before submitting ──
+    if (mode === 'transcribe') {
+      const images = body.images
+      if (!Array.isArray(images) || !images.length || images.length > MAX_IMAGES) {
+        return reply(400, { error: `Please add 1 to ${MAX_IMAGES} photos of your answer.` })
+      }
+      const ok = images.every(im => im && IMAGE_TYPES.includes(im.type) && typeof im.data === 'string' && im.data.length > 0 && im.data.length <= MAX_IMAGE_B64)
+      if (!ok) return reply(400, { error: 'Could not read this photo. Please take it again or use JPG/PNG.' })
+      const question = String(body.question || '').slice(0, 2000).trim()
+
+      const prompt = `You are transcribing a medical student's HANDWRITTEN exam answer from ${images.length > 1 ? `${images.length} photos (pages in the order given)` : 'a photo'}.
+${question ? `The question they were answering (for context only, to help you read medical terms; do NOT answer it): """${question}"""\n` : ''}
+Rules:
+- Copy exactly what the student wrote, in order. Do not correct facts, grammar or spelling, do not add anything, do not summarise.
+- Keep their structure: headings, numbered or lettered points, bullet points and paragraph breaks (use "\\n" for new lines).
+- Write a word you cannot read as [unclear]. Ignore crossed-out text, page numbers and anything that is not part of the answer.
+- Describe a drawn diagram in one short line, e.g. [diagram: labelled sketch of the brachial plexus], without inventing its labels.
+- If there is no handwritten answer in the photos, return an empty "text".
+
+Respond with ONLY this JSON object: {"text":"the transcribed answer"}`
+
+      let text = ''
+      try {
+        const out = parseJson(await callAI({ prompt, images, json: true, maxTokens: 3000, temperature: 0, prefer: 'gemini' }))
+        text = typeof out.text === 'string' ? out.text.trim() : ''
+      } catch (e) {
+        if (e instanceof AIError) throw e
+        return reply(502, { error: 'Could not read your handwriting this time. Please try again.' })
+      }
+      if (!text || /^\[unclear\]$/i.test(text)) {
+        return reply(422, { error: 'We could not find a handwritten answer in this photo. Try a clearer, well-lit photo of the page.' })
+      }
+      return reply(200, { text: text.slice(0, 12000) })
     }
 
     // ── UPLOAD MODE — one theory question from the student's notes, fixed marks ──
