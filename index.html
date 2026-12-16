@@ -3,6 +3,17 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <!-- App install (manifest + icons) and offline support (pwa.js registers sw.js) -->
+  <meta name="theme-color" content="#050E1A">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="MedEssay">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <script src="pwa.js" defer></script>
   <title>MedEssay — Medical Short Answer Practice</title>
   <link rel="stylesheet" href="ai.css">
   <script src="theme.js"></script>
@@ -63,6 +74,17 @@
         <a class="btn btn-primary btn-neon" href="upload.html">Theory from My Notes</a>
         <a class="btn btn-secondary" href="scores.html">High Scores</a>
         <a class="btn btn-secondary" href="response.html">Feedback</a>
+      </div>
+
+      <!-- Install offer (pwa.js): shown only where the phone/browser can install the app -->
+      <div class="install-app hidden" id="install-app">
+        <img src="icons/icon-192.png" alt="" class="install-icon" width="44" height="44">
+        <div class="install-text">
+          <strong>Install MedEssay</strong>
+          <span id="install-hint">Add it to your home screen and open it like an app.</span>
+        </div>
+        <button class="btn btn-primary install-btn" type="button" id="install-btn">Install</button>
+        <button class="install-close" type="button" id="install-close" aria-label="Hide for now" title="Hide for now">✕</button>
       </div>
 
       <div class="stats-bar">

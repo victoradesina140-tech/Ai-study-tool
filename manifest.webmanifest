@@ -1,0 +1,22 @@
+{
+  "id": "/",
+  "name": "MedEssay — Medical Short Answer Practice",
+  "short_name": "MedEssay",
+  "description": "Practise medical MCQs and theory questions, and get your written answers marked.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#050E1A",
+  "theme_color": "#050E1A",
+  "lang": "en",
+  "categories": ["education", "medical"],
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "MCQ Practice", "url": "/sub.html", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Theory from My Notes", "url": "/upload.html", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

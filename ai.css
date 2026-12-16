@@ -833,3 +833,33 @@ body > p.copyright { padding-bottom: 2.4rem; margin-top: .4rem; }
 .saved-files h3 { margin-bottom: .4rem; }
 .saved-files .file-preview { margin-top: 1rem; }
 .saved-files .btn-use { padding: .8rem 1.6rem; font-size: 1.4rem; flex: none; }
+
+/* ============================================
+   APP INSTALL + OFFLINE (pwa.js, offline.html)
+   ============================================ */
+.install-app {
+  display: flex; align-items: center; gap: 1.2rem; width: 100%;
+  background: var(--bg-card) var(--tint-cyan); border: 1px solid var(--border-hi);
+  border-radius: var(--r-md); padding: 1.2rem 1.4rem; box-shadow: var(--sh);
+}
+.install-icon { flex: none; width: 4.4rem; height: 4.4rem; border-radius: 1rem; }
+.install-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .2rem; text-align: left; }
+.install-text strong { color: var(--t1); font-size: 1.5rem; }
+.install-text span   { color: var(--t2); font-size: 1.3rem; line-height: 1.45; }
+.install-btn { flex: none; padding: .9rem 1.8rem; font-size: 1.4rem; }
+.install-close {
+  flex: none; align-self: flex-start; width: 3rem; height: 3rem; border-radius: var(--r-sm);
+  border: none; background: transparent; color: var(--t3); cursor: pointer; font-size: 1.4rem;
+}
+.install-close:hover { color: var(--t1); }
+
+.offline-screen { gap: 2.4rem; padding-top: 6rem; }
+.offline-card {
+  max-width: 52rem; text-align: center; display: flex; flex-direction: column; gap: 1.2rem;
+  background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--r-lg);
+  padding: 3rem 2.4rem; box-shadow: var(--sh);
+}
+.offline-icon { font-size: 4rem; margin: 0; }
+.offline-card h2 { color: var(--t1); margin: 0; }
+.offline-card p  { color: var(--t2); line-height: 1.6; margin: 0; }
+.offline-card .btn-group { margin-top: 1rem; justify-content: center; }
