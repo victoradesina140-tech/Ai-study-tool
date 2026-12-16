@@ -74,17 +74,18 @@
         <a class="btn btn-primary btn-neon" href="upload.html">Theory from My Notes</a>
         <a class="btn btn-secondary" href="scores.html">High Scores</a>
         <a class="btn btn-secondary" href="response.html">Feedback</a>
+        <!-- pwa.js: hidden only when MedEssay is already open as the installed app -->
+        <button class="btn btn-secondary btn-install hidden" type="button" id="install-open">📲 Install App</button>
       </div>
 
-      <!-- Install offer (pwa.js): shown only where the phone/browser can install the app -->
-      <div class="install-app hidden" id="install-app">
+      <!-- How to install, for browsers with no install prompt (pwa.js fills in the steps) -->
+      <div class="install-app hidden" id="install-app" role="region" aria-labelledby="install-title">
         <img src="icons/icon-192.png" alt="" class="install-icon" width="44" height="44">
         <div class="install-text">
-          <strong>Install MedEssay</strong>
-          <span id="install-hint">Add it to your home screen and open it like an app.</span>
+          <strong id="install-title">Install MedEssay</strong>
+          <span id="install-hint"></span>
         </div>
-        <button class="btn btn-primary install-btn" type="button" id="install-btn">Install</button>
-        <button class="install-close" type="button" id="install-close" aria-label="Hide for now" title="Hide for now">✕</button>
+        <button class="install-close" type="button" id="install-close" aria-label="Close" title="Close">✕</button>
       </div>
 
       <div class="stats-bar">
