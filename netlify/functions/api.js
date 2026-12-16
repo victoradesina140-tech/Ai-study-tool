@@ -22,8 +22,18 @@ const THEORY_RULES = {
   20: { maxParts: 4, words: '600-900', style: 'a full essay question with at most 4 sub-parts.' }
 }
 const IMAGE_TYPES   = ['image/jpeg', 'image/png', 'image/webp']
-const MAX_IMAGES    = 3
-const MAX_IMAGE_B64 = 1.3 * 1024 * 1024  // keeps the whole request under Netlify's ~6MB and Groq's 4MB image cap
+const MAX_IMAGES    = 5                  // Groq's vision models take at most 5 images per request
+const MAX_IMAGE_B64 = 1.3 * 1024 * 1024  // per image
+const MAX_TOTAL_B64 = 3.6 * 1024 * 1024  // all images together: under Groq's 4MB image cap and Netlify's ~6MB request limit
+
+// Returns an error message, or null when the images can be sent to the AI
+function imagesProblem(images) {
+  if (!Array.isArray(images) || !images.length || images.length > MAX_IMAGES) return `Please use 1 to ${MAX_IMAGES} photos or scanned pages at a time.`
+  const ok = images.every(im => im && IMAGE_TYPES.includes(im.type) && typeof im.data === 'string' && im.data.length > 0 && im.data.length <= MAX_IMAGE_B64)
+  if (!ok) return 'Could not read this photo. Please take it again or use JPG/PNG.'
+  if (images.reduce((a, im) => a + im.data.length, 0) > MAX_TOTAL_B64) return 'These photos are too large to send together. Please use fewer photos.'
+  return null
+}
 
 // Simple in-memory budget guard (per function instance; resets when Netlify recycles it).
 // One MCQ set counts as one unit however many batches it needs, so students sharing campus Wi-Fi
@@ -452,11 +462,8 @@ Respond with ONLY this JSON object:
     // ── TRANSCRIBE MODE — photos of a handwritten answer → text the student checks before submitting ──
     if (mode === 'transcribe') {
       const images = body.images
-      if (!Array.isArray(images) || !images.length || images.length > MAX_IMAGES) {
-        return reply(400, { error: `Please add 1 to ${MAX_IMAGES} photos of your answer.` })
-      }
-      const ok = images.every(im => im && IMAGE_TYPES.includes(im.type) && typeof im.data === 'string' && im.data.length > 0 && im.data.length <= MAX_IMAGE_B64)
-      if (!ok) return reply(400, { error: 'Could not read this photo. Please take it again or use JPG/PNG.' })
+      const bad = imagesProblem(images)
+      if (bad) return reply(400, { error: bad })
       const question = String(body.question || '').slice(0, 2000).trim()
 
       const prompt = `You are transcribing a medical student's HANDWRITTEN exam answer from ${images.length > 1 ? `${images.length} photos (pages in the order given)` : 'a photo'}.
@@ -472,7 +479,7 @@ Respond with ONLY this JSON object: {"text":"the transcribed answer"}`
 
       let text = ''
       try {
-        const out = parseJson(await callAI({ prompt, images, json: true, maxTokens: 3000, temperature: 0, prefer: 'gemini' }))
+        const out = parseJson(await callAI({ prompt, images, json: true, maxTokens: 1500 + images.length * 1000, temperature: 0, prefer: 'gemini' }))
         text = typeof out.text === 'string' ? out.text.trim() : ''
       } catch (e) {
         if (e instanceof AIError) throw e
@@ -486,23 +493,26 @@ Respond with ONLY this JSON object: {"text":"the transcribed answer"}`
 
     // ── UPLOAD MODE — one theory question from the student's notes, fixed marks ──
     if (mode === 'upload') {
-      // The browser reads the file and sends either its text or up to 3 page photos
+      // The browser reads the files and sends their text, up to 5 page photos, or both (several files at once)
       const marks = parseInt(body.marks)
       if (!THEORY_RULES[marks]) return reply(400, { error: 'Invalid request' })
 
-      let notes = '', images = null
-      if (typeof body.fileText === 'string' && body.fileText.trim().length >= 100) {
-        notes = `Notes:\n"""\n${body.fileText.slice(0, 24000)}\n"""\n\n`
-      } else if (Array.isArray(body.images) && body.images.length && body.images.length <= MAX_IMAGES) {
-        const ok = body.images.every(im => im && IMAGE_TYPES.includes(im.type) && typeof im.data === 'string' && im.data.length <= MAX_IMAGE_B64)
-        if (!ok) return reply(400, { error: 'Could not read this photo. Please take it again or use JPG/PNG.' })
+      const fileText = typeof body.fileText === 'string' ? body.fileText.trim() : ''
+      const hasImages = Array.isArray(body.images) && body.images.length > 0
+      let images = null
+      if (hasImages) {
+        const bad = imagesProblem(body.images)
+        if (bad) return reply(400, { error: bad })
         images = body.images
-      } else {
-        return reply(400, { error: 'This file has too little text to set a question from.' })
       }
+      // Text alone must be long enough to set a question from; with photos, any text is extra material
+      if (!images && fileText.length < 100) return reply(400, { error: 'This file has too little text to set a question from.' })
+      const notes = fileText ? `Notes:\n"""\n${fileText.slice(0, 24000)}\n"""\n\n` : ''
+      const several = /^=== File: /m.test(fileText) || (images && images.length > 1)
+      const source  = notes && images ? 'notes above and the attached photo(s) of notes' : images ? 'attached photo(s) of notes' : 'notes above'
 
       const rule   = THEORY_RULES[marks]
-      const prompt = `${notes}You are a medical examiner. Using ONLY the ${images ? 'attached photo(s) of notes' : 'notes above'}, set ONE theory question worth exactly ${marks} marks.
+      const prompt = `${notes}You are a medical examiner. Using ONLY the ${source}, set ONE theory question worth exactly ${marks} marks.${several ? '\nThe notes come from several files or pages. Base the question on the most important material; it may combine them if they cover related topics.' : ''}
 It must be ${rule.style}
 A full-mark answer should be about ${rule.words} words, so the question must not ask for more than that.
 

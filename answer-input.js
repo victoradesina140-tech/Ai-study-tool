@@ -1,6 +1,7 @@
 // answer-input.js — two more ways to fill the theory answer box (quiz.html):
-//  1) Photos of a handwritten answer: the AI copies the handwriting into the box (mode 'transcribe'),
-//     so the student can check and fix it before submitting. Marking is unchanged.
+//  1) Up to 5 files of a written answer — photos of handwritten pages, a PDF or a Word file.
+//     Photos (and scanned PDF pages) are copied into the box by the AI (mode 'transcribe'); typed PDFs and
+//     Word files are read in the browser. The student checks and fixes the text before submitting. Marking is unchanged.
 //  2) Voice typing with the browser's own speech recognition (free; Chrome, Edge, Safari; not Firefox).
 // Text always goes in through an 'input' event, so quiz.js updates the word count and saves the draft as usual.
 document.addEventListener('DOMContentLoaded', () => {
@@ -11,11 +12,21 @@ document.addEventListener('DOMContentLoaded', () => {
   const photoInput = $('photo-input')
   const micBtn     = $('mic-btn')
   const status     = $('tool-status')
+  const pagesBox   = $('answer-pages')
+  const pageList   = $('page-list')
+  const moreBtn    = $('pages-more')
+  const addBtn     = $('pages-add')
+  const cancelBtn  = $('pages-cancel')
   if (!textarea || !photoBtn || !micBtn) return
 
-  const MAX_PHOTOS = 3
-  const MAX_B64    = 1.2 * 1024 * 1024   // per photo; 3 photos stay under the AI's 4MB request cap
+  const MAX_FILES  = 5
+  const MAX_PAGES  = 10                                     // photos + scanned pages the AI reads per upload
+  const PAGE_B64   = 1.2 * 1024 * 1024   // per page to start with; ImageTools.fit() shrinks a group of pages only if it must
+  const MAX_BYTES  = 50 * 1024 * 1024
+  const DOCX_TYPE  = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
   let statusKind   = ''
+  let staged       = []      // chosen files, in page order
+  let busy         = false
 
   function setStatus(msg, kind = '') {
     statusKind = msg ? kind : ''
@@ -27,90 +38,243 @@ document.addEventListener('DOMContentLoaded', () => {
     textarea.dispatchEvent(new Event('input'))   // quiz.js: word count + draft save
   }
 
-  // ════════════════ 1) Photo of a handwritten answer ════════════════
+  // ════════════════ 1) Files of a written answer ════════════════
+
+  function kindOf(file) {
+    const type = file.type || ''
+    if (type.startsWith('image/') || /\.(jpe?g|png|webp|heic|heif)$/i.test(file.name)) return 'image'
+    if (type === 'application/pdf' || /\.pdf$/i.test(file.name)) return 'pdf'
+    if (type === DOCX_TYPE || /\.docx$/i.test(file.name)) return 'docx'
+    return ''
+  }
 
   photoBtn.addEventListener('click', () => {
-    if (textarea.readOnly) return
+    if (textarea.readOnly || busy) return
     photoInput.click()
   })
+  moreBtn.addEventListener('click', () => { if (!busy) photoInput.click() })
+  cancelBtn.addEventListener('click', () => {
+    if (busy) return
+    staged = []
+    renderStaged()
+    setStatus('')
+  })
 
-  photoInput.addEventListener('change', async () => {
+  photoInput.addEventListener('change', () => {
     const files = [...photoInput.files]
-    photoInput.value = ''   // lets the same photo be chosen again
-    if (!files.length) return
+    photoInput.value = ''   // lets the same file be chosen again
+    if (!files.length || textarea.readOnly) return
 
-    const photos = files.filter(f => (f.type || '').startsWith('image/') || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name))
-    if (!photos.length) {
-      setStatus('Please choose a photo of your answer (JPG or PNG).', 'error')
-      return
+    const notes = []
+    const ok    = []
+    for (const f of files) {
+      if (!kindOf(f))              notes.push(`${f.name} is not a photo, PDF or Word (.docx) file.`)
+      else if (f.size > MAX_BYTES) notes.push(`${f.name} is over 50MB.`)
+      else ok.push(f)
     }
-    const pages = photos.slice(0, MAX_PHOTOS)
-    const extra = photos.length > MAX_PHOTOS ? ` Only the first ${MAX_PHOTOS} photos were used.` : ''
+    const room = MAX_FILES - staged.length
+    if (ok.length > room) notes.push(`Only ${MAX_FILES} files can be used at once, so ${ok.length - room} ${ok.length - room > 1 ? 'were' : 'was'} left out.`)
+    staged.push(...ok.slice(0, Math.max(0, room)))
+    renderStaged()
+    setStatus(notes.join(' '), notes.length ? 'error' : '')
+  })
 
+  function renderStaged() {
+    pageList.innerHTML = ''
+    staged.forEach((f, i) => {
+      const row = document.createElement('div')
+      row.className = 'page-row'
+      row.innerHTML = `
+        <span class="page-num">${i + 1}</span>
+        <span class="file-icon">${kindOf(f) === 'image' ? '📷' : '📄'}</span>
+        <span class="page-name"></span>
+        <button type="button" class="page-btn" data-act="up"   title="Move up"   aria-label="Move up">↑</button>
+        <button type="button" class="page-btn" data-act="down" title="Move down" aria-label="Move down">↓</button>
+        <button type="button" class="page-btn btn-remove" data-act="remove" title="Remove" aria-label="Remove">✕</button>`
+      // Phone photos share long name starts (IMG_2026…), so keep the end that tells them apart
+      const nameEl = row.querySelector('.page-name')
+      nameEl.textContent = f.name.length > 16 ? f.name.slice(0, 4) + '…' + f.name.slice(-10) : f.name
+      nameEl.title = f.name
+      row.querySelector('[data-act="up"]').disabled   = i === 0
+      row.querySelector('[data-act="down"]').disabled = i === staged.length - 1
+      row.querySelectorAll('.page-btn').forEach(b => b.addEventListener('click', () => {
+        if (busy) return
+        const act = b.dataset.act
+        if (act === 'remove') staged.splice(i, 1)
+        else {
+          const j = act === 'up' ? i - 1 : i + 1
+          ;[staged[i], staged[j]] = [staged[j], staged[i]]
+        }
+        renderStaged()
+      }))
+      pageList.appendChild(row)
+    })
+    pagesBox.classList.toggle('hidden', !staged.length)
+    moreBtn.classList.toggle('hidden', staged.length >= MAX_FILES)
+  }
+
+  addBtn.addEventListener('click', async () => {
+    if (busy || !staged.length || textarea.readOnly) return
     stopDictation()
     setBusy(true)
-    setStatus(`Reading your handwriting (${pages.length} page${pages.length > 1 ? 's' : ''})… this can take up to a minute.`, 'live')
-
     try {
-      const images = []
-      for (const f of pages) images.push({ type: 'image/jpeg', data: await compressPhoto(f) })
-
-      const res = await fetch('/api/claude', {
-        method:  'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'transcribe', images, question: localStorage.getItem('currentQuestion') || '' })
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok || typeof data.text !== 'string' || !data.text.trim()) {
-        throw new Error(data.error || 'Could not read your handwriting. Please try again.')
-      }
-      if (textarea.readOnly) return   // the timer submitted while the photo was being read
+      const text = await readAnswer(staged)
+      if (textarea.readOnly) return   // the timer submitted while the files were being read
 
       // Added after anything already typed, never replacing it
       const current = textarea.value.replace(/\s+$/, '')
-      textarea.value = current ? `${current}\n\n${data.text.trim()}` : data.text.trim()
+      textarea.value = current ? `${current}\n\n${text.body}` : text.body
       changed()
-      setStatus(`✓ Your handwritten answer was added to the box. Check it and fix any misread words before you submit.${extra}`, 'ok')
+      staged = []
+      renderStaged()
+      setStatus(`✓ Your answer was added to the box. Check it and fix any misread words before you submit.${text.note}`, 'ok')
       textarea.scrollIntoView({ behavior: 'smooth', block: 'center' })
     } catch (err) {
+      // Nothing is added; the chosen files stay so the student can try again
+      console.warn('Answer upload failed:', err)
       setStatus(err.message === 'Failed to fetch'
         ? 'Network problem. Check your connection and try again.'
-        : err.message, 'error')
+        : (err.userMessage || err.message || 'Could not read your answer. Please try again.'), 'error')
     } finally {
       setBusy(false)
     }
   })
 
-  function setBusy(on) {
-    photoBtn.disabled = on
-    micBtn.disabled   = on
-    photoBtn.textContent = on ? '⏳ Reading handwriting…' : '📷 Upload handwritten answer'
+  // Files (in order) → one block of answer text. Runs of photos/scanned pages go to the AI 5 at a time.
+  async function readAnswer(files) {
+    const parts = []          // { text } or { images: [...] }, in page order
+    let pages   = 0
+    let skipped = 0
+    const progress = msg => setStatus(msg, 'live')
+
+    for (let i = 0; i < files.length; i++) {
+      const f    = files[i]
+      const kind = kindOf(f)
+      progress(`Preparing file ${i + 1} of ${files.length}…`)
+      const fail = msg => Object.assign(new Error(`${f.name}: ${msg}`), { userMessage: `${f.name}: ${msg}` })
+
+      if (kind === 'image') {
+        if (pages >= MAX_PAGES) { skipped++; continue }
+        let data
+        try { data = await ImageTools.fromFile(f, PAGE_B64, 2000) } catch { throw fail('could not open this photo. Please take it again or use JPG/PNG.') }
+        parts.push({ images: [{ type: 'image/jpeg', data }] })
+        pages++
+      }
+
+      if (kind === 'docx') {
+        let text = ''
+        try {
+          await loadScript('vendor/mammoth.browser.min.js')
+          text = (await window.mammoth.extractRawText({ arrayBuffer: await f.arrayBuffer() })).value.trim()
+        } catch { throw fail('could not read this Word file. If it is damaged or password-protected, try another copy.') }
+        if (!text) throw fail('this Word file has no text in it.')
+        parts.push({ text })
+      }
+
+      if (kind === 'pdf') {
+        let pdf
+        try {
+          await loadScript('vendor/pdf.min.js')
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js'
+          pdf = await window.pdfjsLib.getDocument({ data: await f.arrayBuffer() }).promise
+        } catch { throw fail('could not open this PDF. If it is damaged or password-protected, try another copy.') }
+
+        // Typed PDF: use its text. Keeps line breaks where the PDF has them.
+        let text = ''
+        for (let p = 1; p <= pdf.numPages; p++) {
+          const content = await (await pdf.getPage(p)).getTextContent()
+          text += content.items.map(it => it.str + (it.hasEOL ? '\n' : '')).join('').replace(/[ \t]+/g, ' ') + '\n\n'
+        }
+        if (text.replace(/\s/g, '').length >= 100) {
+          parts.push({ text: text.replace(/\n{3,}/g, '\n\n').trim() })
+          continue
+        }
+
+        // Scanned PDF (no text layer): each page becomes an image for the AI
+        const images = []
+        for (let p = 1; p <= pdf.numPages; p++) {
+          if (pages >= MAX_PAGES) { skipped += pdf.numPages - p + 1; break }
+          progress(`Preparing file ${i + 1} of ${files.length} (page ${p} of ${pdf.numPages})…`)
+          const page   = await pdf.getPage(p)
+          const base   = page.getViewport({ scale: 1 })
+          const vp     = page.getViewport({ scale: Math.min(2.5, 2000 / Math.max(base.width, base.height)) })
+          const canvas = document.createElement('canvas')
+          canvas.width  = Math.round(vp.width)
+          canvas.height = Math.round(vp.height)
+          await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise
+          const data = ImageTools.encode(canvas, PAGE_B64, 2000)
+          if (data) { images.push({ type: 'image/jpeg', data }); pages++ }
+        }
+        if (!images.length && !skipped) throw fail('could not read any pages in this PDF.')
+        if (images.length) parts.push({ images })
+      }
+    }
+
+    // Join neighbouring photos/pages into groups of up to 5 (one AI request each), keeping the order
+    const blocks = []
+    for (const part of parts) {
+      const last = blocks[blocks.length - 1]
+      if (part.images && last && last.images) last.images.push(...part.images)
+      else blocks.push(part.images ? { images: [...part.images] } : part)
+    }
+    const jobs = []
+    for (const b of blocks) {
+      if (!b.images) { jobs.push(b); continue }
+      for (let k = 0; k < b.images.length; k += ImageTools.MAX_IMAGES) jobs.push({ images: b.images.slice(k, k + ImageTools.MAX_IMAGES) })
+    }
+    if (!jobs.length) throw Object.assign(new Error('x'), { userMessage: `Only ${MAX_PAGES} photos or scanned pages can be read at once. Remove some and try again.` })
+
+    const asks  = jobs.filter(j => j.images).length
+    let   asked = 0
+    const texts = []
+    for (const job of jobs) {
+      if (job.text) { texts.push(job.text); continue }
+      asked++
+      const n = job.images.length
+      progress(`Reading your handwriting${asks > 1 ? ` (part ${asked} of ${asks})` : ''}, ${n} page${n > 1 ? 's' : ''}… this can take up to a minute.`)
+      const res = await fetch('/api/claude', {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'transcribe',
+          images: await ImageTools.fit(job.images),
+          question: localStorage.getItem('currentQuestion') || ''
+        })
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || typeof data.text !== 'string' || !data.text.trim()) {
+        throw new Error(data.error || 'Could not read your handwriting. Please try again.')
+      }
+      texts.push(data.text.trim())
+    }
+
+    const note = skipped
+      ? ` Only the first ${MAX_PAGES} photos or scanned pages were read, so ${skipped} page${skipped > 1 ? 's were' : ' was'} left out.`
+      : ''
+    return { body: texts.join('\n\n'), note }
   }
 
-  // Phone photos are large. Handwriting needs enough pixels to stay readable, so shrink only as far as needed.
-  function compressPhoto(file) {
-    const fail = () => new Error('Could not open this photo. Please take it again or use JPG/PNG.')
+  function setBusy(on) {
+    busy = on
+    photoBtn.disabled = on
+    micBtn.disabled   = on
+    addBtn.disabled   = on
+    moreBtn.disabled  = on
+    cancelBtn.disabled = on
+    pageList.querySelectorAll('button').forEach(b => { b.disabled = on })
+    if (!on) renderStaged()   // puts back the right ↑/↓ states
+    addBtn.textContent   = on ? '⏳ Reading…' : 'Add to my answer'
+    photoBtn.textContent = on ? '⏳ Reading your answer…' : '📷 Upload written answer'
+  }
+
+  function loadScript(src) {
     return new Promise((resolve, reject) => {
-      const url = URL.createObjectURL(file)
-      const img = new Image()
-      img.onload = () => {
-        URL.revokeObjectURL(url)
-        for (const [maxSide, quality] of [[2000, 0.85], [1600, 0.8], [1300, 0.75], [1000, 0.7]]) {
-          const scale  = Math.min(1, maxSide / Math.max(img.width, img.height))
-          const canvas = document.createElement('canvas')
-          canvas.width  = Math.max(1, Math.round(img.width * scale))
-          canvas.height = Math.max(1, Math.round(img.height * scale))
-          const ctx = canvas.getContext('2d')
-          ctx.fillStyle = '#fff'   // transparent PNGs would otherwise turn black in a JPEG
-          ctx.fillRect(0, 0, canvas.width, canvas.height)
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
-          const data = canvas.toDataURL('image/jpeg', quality).split(',')[1]
-          if (data && data.length <= MAX_B64) return resolve(data)
-        }
-        reject(fail())
-      }
-      img.onerror = () => { URL.revokeObjectURL(url); reject(fail()) }
-      img.src = url
+      if (document.querySelector(`script[src="${src}"]`)) return resolve()
+      const el = document.createElement('script')
+      el.src = src
+      el.onload = resolve
+      el.onerror = () => { el.remove(); reject(new Error('Could not load ' + src)) }   // a later try loads it again
+      document.head.appendChild(el)
     })
   }
 

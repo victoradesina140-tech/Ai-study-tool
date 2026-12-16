@@ -61,11 +61,23 @@
       <div class="answer-area hidden" id="answer-area">
         <label for="student-answer" class="answer-label">Your Answer</label>
 
-        <!-- Other ways to answer (answer-input.js): photo of a handwritten answer, or voice typing -->
+        <!-- Other ways to answer (answer-input.js): photos / PDF / Word of a written answer, or voice typing -->
         <div class="answer-tools">
-          <button type="button" class="tool-btn" id="photo-btn">📷 Upload handwritten answer</button>
+          <button type="button" class="tool-btn" id="photo-btn">📷 Upload written answer</button>
           <button type="button" class="tool-btn hidden" id="mic-btn" aria-pressed="false">🎤 Speak your answer</button>
-          <input type="file" id="photo-input" accept="image/*" multiple hidden>
+          <input type="file" id="photo-input" multiple hidden
+                 accept="image/*,.pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document">
+        </div>
+
+        <!-- Chosen answer files, in page order, before they are read -->
+        <div class="answer-pages hidden" id="answer-pages">
+          <p class="answer-pages-hint">Up to 5 files: photos of your handwritten pages, a PDF or a Word file. Put them in page order, then tap <strong>Add to my answer</strong>.</p>
+          <div class="page-list" id="page-list"></div>
+          <div class="answer-pages-actions">
+            <button type="button" class="tool-btn" id="pages-more">+ Add more</button>
+            <button type="button" class="btn btn-primary" id="pages-add">Add to my answer</button>
+            <button type="button" class="btn btn-secondary" id="pages-cancel">Cancel</button>
+          </div>
         </div>
         <p class="tool-status hidden" id="tool-status" role="status" aria-live="polite"></p>
 
@@ -92,6 +104,7 @@
   <script src="session.js"></script>
   <script src="timer.js"></script>
   <script src="quiz.js"></script>
+  <script src="image-tools.js"></script>
   <script src="answer-input.js"></script>
 </body>
 </html>
