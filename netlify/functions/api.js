@@ -6,9 +6,15 @@ const GROQ_KEY      = process.env.GROQ_API_KEY
 const GEMINI_KEY    = process.env.GEMINI_API_KEY
 // Groq retires models often, so we pick the first one from these lists that the account can actually use
 const GROQ_TEXT_PREFS   = [process.env.GROQ_MODEL, 'llama-3.3-70b-versatile', 'openai/gpt-oss-120b', 'qwen/qwen3-32b', 'llama-3.1-8b-instant'].filter(Boolean)
-const GROQ_VISION_PREFS = ['meta-llama/llama-4-scout-17b-16e-instruct', 'meta-llama/llama-4-maverick-17b-128e-instruct']
+const GROQ_VISION_PREFS = [process.env.GROQ_VISION_MODEL, 'meta-llama/llama-4-scout-17b-16e-instruct', 'meta-llama/llama-4-maverick-17b-128e-instruct'].filter(Boolean)
+// Any other model on the key whose name says it reads images (used when the preferred ones are retired)
+const GROQ_VISION_HINT  = /llama-4|scout|maverick|vision|[-/]vl\b|-vl-|qwen.*vl|gemma-?3/i
 let groqModels = null   // cached list of model ids available to this key
-const GEMINI_MODEL  = 'gemini-flash-lite-latest'
+let groqModelsAt = 0    // when it was fetched; refreshed every 10 minutes because Groq retires models often
+// Several Gemini models in turn: when one is overloaded ("high demand") the next usually is not.
+// A model Google has retired (404) is skipped from then on.
+const GEMINI_MODELS = [...new Set([process.env.GEMINI_MODEL, 'gemini-flash-lite-latest', 'gemini-flash-latest', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'].filter(Boolean))]
+const geminiGone    = new Set()
 
 // ── Question rules ──
 const MCQ_BATCH_MAX = 10   // questions per request; the client sends several batches
@@ -90,11 +96,12 @@ class AIError extends Error {
 }
 
 async function groqAvailable() {
-  if (groqModels) return groqModels
+  if (groqModels && Date.now() - groqModelsAt < 10 * 60 * 1000) return groqModels
+  groqModels = null
   try {
     const res  = await fetch('https://api.groq.com/openai/v1/models', { headers: { Authorization: `Bearer ${GROQ_KEY}` } })
     const data = await res.json()
-    if (res.ok && Array.isArray(data.data)) groqModels = data.data.map(m => m.id)
+    if (res.ok && Array.isArray(data.data)) { groqModels = data.data.map(m => m.id); groqModelsAt = Date.now() }
   } catch {}
   return groqModels || []
 }
@@ -104,13 +111,14 @@ async function pickGroqModel(vision, rank) {
   const prefs     = vision ? GROQ_VISION_PREFS : GROQ_TEXT_PREFS
   const available = await groqAvailable()
   const usable    = available.length ? prefs.filter(m => available.includes(m)) : prefs
+  if (vision) usable.push(...available.filter(m => GROQ_VISION_HINT.test(m) && !usable.includes(m) && !/guard|whisper|tts|orpheus/i.test(m)))
   return usable[rank] || null
 }
 
 async function callGroq({ prompt, images, json, maxTokens, temperature }, rank = 0) {
   const vision = !!(images && images.length)
   const model  = await pickGroqModel(vision, rank)
-  if (!model) throw new AIError('groq', 404, 'no usable model for this key')
+  if (!model) { groqModels = null; throw new AIError('groq', 404, `no usable ${vision ? 'photo-reading ' : ''}model for this key`) }   // look the list up again next time
   const content = vision
     ? [{ type: 'text', text: prompt }, ...images.map(im => ({ type: 'image_url', image_url: { url: `data:${im.type};base64,${im.data}` } }))]
     : prompt
@@ -136,13 +144,13 @@ async function callGroq({ prompt, images, json, maxTokens, temperature }, rank =
   return text
 }
 
-async function callGemini({ prompt, images, json, maxTokens, temperature }) {
+async function callGemini({ prompt, images, json, maxTokens, temperature }, model = GEMINI_MODELS[0]) {
   const parts = [
     ...(images || []).map(im => ({ inline_data: { mime_type: im.type, data: im.data } })),
     { text: prompt }
   ]
   const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_KEY}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${GEMINI_KEY}`,
     {
       method:  'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -153,7 +161,8 @@ async function callGemini({ prompt, images, json, maxTokens, temperature }) {
     }
   )
   const data = await res.json().catch(() => ({}))
-  if (!res.ok || data.error) throw new AIError('gemini', res.status, JSON.stringify(data.error || data))
+  if (res.status === 404) geminiGone.add(model)
+  if (!res.ok || data.error) throw new AIError('gemini', res.status, `${model}: ${JSON.stringify(data.error || data)}`)
   const text = (data.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('')
   if (!text) throw new AIError('gemini', 200, `empty response (${data.candidates?.[0]?.finishReason || 'no candidate'})`)
   return text
@@ -164,7 +173,7 @@ async function callGemini({ prompt, images, json, maxTokens, temperature }) {
 async function callAI(opts) {
   // Groq's free tier limits tokens per minute per model, so a second Groq model and Gemini act as backups
   const groq   = GROQ_KEY   ? [o => callGroq(o, 0), o => callGroq(o, 1)] : []
-  const gemini = GEMINI_KEY ? [callGemini] : []
+  const gemini = GEMINI_KEY ? GEMINI_MODELS.map(m => o => (geminiGone.has(m) ? Promise.reject(new AIError('gemini', 404, `${m}: retired`)) : callGemini(o, m))) : []
   const providers = opts.prefer === 'gemini' ? [...gemini, ...groq] : [...groq, ...gemini]
   if (!providers.length) throw new AIError('config', 500, 'No GROQ_API_KEY or GEMINI_API_KEY set on the server')
   let lastErr
@@ -173,7 +182,9 @@ async function callAI(opts) {
       return await call(opts)
     } catch (err) {
       console.error('AI provider failed:', err.message)
-      lastErr = err
+      // Keep a 'busy' error (rate limit / overloaded) over a 'no model' one, so the student is told to try again shortly
+      const busy = e => e && (e.status === 429 || e.status >= 500)
+      if (!lastErr || busy(err) || !busy(lastErr)) lastErr = err
     }
   }
   throw lastErr
@@ -401,8 +412,15 @@ exports.handler = async (event) => {
         return [name, `failed (HTTP ${err.status}) ${String(err.message).slice(0, 120)}`]
       }
     }
-    const results = await Promise.all([check('groq', GROQ_KEY, callGroq), check('gemini', GEMINI_KEY, callGemini)])
-    return reply(200, Object.fromEntries(results))
+    const results = Object.fromEntries(await Promise.all([check('groq', GROQ_KEY, callGroq), check('gemini', GEMINI_KEY, callGemini)]))
+    // Which model would read photos, so a broken photo reader shows up here too
+    if (GROQ_KEY) {
+      const vision = await pickGroqModel(true, 0)
+      results.groq_photo_model = vision || 'none'
+      if (!vision) results.groq_models = await groqAvailable()
+    }
+    if (GEMINI_KEY) results.gemini_models = GEMINI_MODELS.map(m => (geminiGone.has(m) ? m + ' (retired)' : m))
+    return reply(200, results)
   }
 
   if (event.httpMethod !== 'POST') return reply(405, { error: 'Method not allowed' })
@@ -621,7 +639,8 @@ If the notes are not readable or not study material, return {"marks":${marks},"p
 
   } catch (err) {
     console.error('Function error:', err.message)
-    if (err.status === 429) return reply(503, { error: 'MedEssay is busy right now. Please try again in a minute.' })
+    // 429 = rate limit, 5xx = provider overloaded ("high demand"): both pass in a minute or two
+    if (err.status === 429 || (err.status >= 500 && !/^config /.test(err.message))) return reply(503, { error: 'MedEssay is busy right now. Please try again in a minute.', detail: String(err.message).slice(0, 300) })
     // detail is the provider's error text (never contains the key); helps debug from the browser
     return reply(500, { error: 'Service temporarily unavailable. Please try again.', detail: String(err.message).slice(0, 300) })
   }
