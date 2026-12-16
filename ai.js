@@ -72,7 +72,51 @@ document.addEventListener('DOMContentLoaded', () => {
     return list[hourSlot() % list.length]
   }
   function cacheKey(subject) {
-    return `pearl_${subject.replace(/\s+/g, '_').toLowerCase()}_h${hourSlot()}`
+    return `pearl_v2_${subject.replace(/\s+/g, '_').toLowerCase()}_h${hourSlot()}`
+  }
+
+  // About 1 in 3 facts is a fun one. Each hour a different subject gets it, so there is always one to find.
+  const FUN_KINDS = [
+    // narrow: tie it to the hour's topic. History and word origins are kept broad, because forcing a
+    // narrow topic makes the AI invent dates and word origins.
+    { kind: 'surprising trivia about the human body', narrow: true, example: 'Your stomach lining renews itself every few days so it does not digest itself.' },
+    { kind: 'history of a famous discovery or of the person behind it', example: 'Insulin was first given to a patient in 1922, a 14-year-old boy in Toronto.',
+      rule: 'Only use well-known, documented history and get names right. Leave out the year unless you are certain of it.' },
+    { kind: 'origin of a well-known medical word', example: '"Muscle" comes from the Latin for "little mouse", because a flexing muscle looked like one moving.',
+      rule: 'Only use a word whose origin is well documented in medical dictionaries, and name the source language correctly (Latin, Greek, Arabic…). Never guess an origin.' }
+  ]
+  function isFun(subject) { return (hourSlot() + SUBJECTS.indexOf(subject)) % 3 === 0 }
+  function funKind() { return FUN_KINDS[Math.floor(hourSlot() / 3) % FUN_KINDS.length] }
+
+  function promptFor(subject) {
+    const topic = topicFor(subject)
+    if (isFun(subject)) {
+      const f = funKind()
+      const link = f.narrow ? `${subject} (ideally ${topic}, otherwise anything in ${subject})` : subject
+      return `Give one fun, surprising and TRUE fact for medical students: ${f.kind}, linked to ${link}. It does not need to be exam material. Example of the style: "${f.example}" Do not repeat the example. ${f.rule ? f.rule + ' ' : ''}Avoid popular myths (e.g. "we only use 10% of our brain"); if you are not sure it is true, pick another fact. No sources or citations. ONE sentence, at most 25 words. Respond with ONLY the fact. No title, no prefix, no markdown, no emoji.`
+    }
+    return `Give one clinically relevant fact about ${topic} (${subject}) for a medical student. Make it specific, memorable and useful in exams or clinic. Do NOT use the recurrent laryngeal nerve or other overused textbook trivia. ONE sentence, at most 25 words. Respond with ONLY the fact. No title, no prefix, no markdown, no bullet points.`
+  }
+
+  // Keeps the fact short even if the AI writes too much: first sentence only when it runs long
+  function tidy(text) {
+    let t = String(text).replace(/\*+/g, '').replace(/\s+/g, ' ').trim()
+    // Remove quotes only when they wrap the whole reply (a quoted word at the start must keep its quote)
+    const q = t[0]
+    if (/["'“]/.test(q) && t.length > 1 && /["'”]$/.test(t) && t.slice(1, -1).split(/["“”]/).length === 1) t = t.slice(1, -1).trim()
+    t = t.replace(/^(fun fact|fact)\s*:\s*([a-z])?/i, (m, p, c) => (c ? c.toUpperCase() : ''))
+    if (t.split(' ').length > 35) {
+      const first = t.match(/^.+?[.!?](?=\s+[A-Z(]|$)/)
+      if (first && first[0].split(' ').length >= 8) t = first[0]
+    }
+    return t
+  }
+
+  const pearlLabel = document.getElementById('pearl-label')
+  function showPearl(p) {
+    pearlText.textContent = p.text
+    pearlText.dataset.fun = p.fun ? '1' : ''
+    pearlLabel.textContent = p.fun ? '✦ Fun Fact' : '✦ Daily Course Fact'
   }
 
   // Remove old cached pearls (old daily keys and past hours) so storage stays small
@@ -82,10 +126,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
   async function loadPearl(subject) {
     pearlSubject.textContent = subject
+    pearlLabel.textContent = isFun(subject) ? '✦ Fun Fact' : '✦ Daily Course Fact'
 
-    const cached = localStorage.getItem(cacheKey(subject))
-    if (cached) {
-      pearlText.textContent = cached
+    let cached = null
+    try { cached = JSON.parse(localStorage.getItem(cacheKey(subject))) } catch {}
+    if (cached && cached.text) {
+      showPearl(cached)
       return
     }
 
@@ -99,24 +145,25 @@ document.addEventListener('DOMContentLoaded', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           model:      'gemini-flash-lite-latest',
-          max_tokens: 200,
-          messages: [{
-            role:    'user',
-            content: `Give one fascinating, clinically relevant fact about ${topicFor(subject)} (${subject}) for a medical student. Make it specific, memorable, and useful in exams or clinic. Do NOT use the recurrent laryngeal nerve or other overused textbook trivia. Respond with ONLY the fact itself in 2-3 sentences. No title, no prefix, no markdown, no bullet points.`
-          }]
+          max_tokens: 120,
+          messages: [{ role: 'user', content: promptFor(subject) }]
         })
       })
 
       const data = await res.json()
       if (data.error) throw new Error(data.error)
 
-      const pearl = data.content[0].text.trim()
-      localStorage.setItem(cacheKey(subject), pearl)
-      pearlText.textContent = pearl
+      const pearl = { text: tidy(data.content[0].text), fun: isFun(subject) }
+      if (!pearl.text) throw new Error('empty fact')
+      localStorage.setItem(cacheKey(subject), JSON.stringify(pearl))
+      if (pearlSubject.textContent === subject) showPearl(pearl)   // student may have moved to another subject meanwhile
 
     } catch (err) {
       console.error('Pearl fetch failed:', err)
-      pearlText.textContent = 'Could not load today\'s pearl. Refresh to try again.'
+      if (pearlSubject.textContent === subject) {
+        pearlText.dataset.fun = ''
+        pearlText.textContent = 'Could not load today\'s fact. Refresh to try again.'
+      }
     } finally {
       pearlLoading.classList.add('hidden')
       pearlText.classList.remove('hidden')

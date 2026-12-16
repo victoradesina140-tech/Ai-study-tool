@@ -6,7 +6,8 @@ document.addEventListener('DOMContentLoaded', () => {
   function shareText() {
     const subject = $('pearl-subject').textContent.trim()
     const fact    = $('pearl-text').textContent.trim()
-    return `Daily ${subject} fact from MedEssay: ${fact}\n\nPractise MCQs and theory free at ${siteUrl}`
+    const kind    = $('pearl-text').dataset.fun === '1' ? 'Fun' : 'Daily'
+    return `${kind} ${subject} fact from MedEssay: ${fact}\n\nPractise MCQs and theory free at ${siteUrl}`
   }
   const ready = () => {
     const t = $('pearl-text').textContent
