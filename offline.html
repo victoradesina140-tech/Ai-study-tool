@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#050E1A">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <title>MedEssay — You're offline</title>
+  <link rel="stylesheet" href="ai.css">
+  <script src="theme.js"></script>
+  <script src="pwa.js" defer></script>
+</head>
+<body>
+  <!-- Shown by sw.js when a page has not been saved on this device yet and there is no internet -->
+  <div class="container">
+    <div class="flex-center flex-column offline-screen">
+      <div class="brand">
+        <h1>Med<span>Essay</span></h1>
+      </div>
+      <div class="offline-card">
+        <p class="offline-icon" aria-hidden="true">📡</p>
+        <h2>You're offline</h2>
+        <p>This page isn't saved on your device yet. Pages you've opened before still work without internet, and your scores and saved answers are kept.</p>
+        <p>Setting questions, marking answers and reading photos need an internet connection.</p>
+        <div class="btn-group">
+          <button class="btn btn-primary" type="button" onclick="location.reload()">Try again</button>
+          <a class="btn btn-secondary" href="index.html">Home</a>
+          <a class="btn btn-secondary" href="scores.html">High Scores</a>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
