@@ -60,6 +60,15 @@
       <!-- Answer (hidden until ready) -->
       <div class="answer-area hidden" id="answer-area">
         <label for="student-answer" class="answer-label">Your Answer</label>
+
+        <!-- Other ways to answer (answer-input.js): photo of a handwritten answer, or voice typing -->
+        <div class="answer-tools">
+          <button type="button" class="tool-btn" id="photo-btn">📷 Upload handwritten answer</button>
+          <button type="button" class="tool-btn hidden" id="mic-btn" aria-pressed="false">🎤 Speak your answer</button>
+          <input type="file" id="photo-input" accept="image/*" multiple hidden>
+        </div>
+        <p class="tool-status hidden" id="tool-status" role="status" aria-live="polite"></p>
+
         <textarea
           id="student-answer"
           class="answer-input"
@@ -83,5 +92,6 @@
   <script src="session.js"></script>
   <script src="timer.js"></script>
   <script src="quiz.js"></script>
+  <script src="answer-input.js"></script>
 </body>
 </html>
