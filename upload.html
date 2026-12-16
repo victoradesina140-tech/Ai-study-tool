@@ -17,36 +17,28 @@
       <div class="step" id="step-upload">
         <h2>Upload Your Notes</h2>
         <p class="step-hint">
-          Upload your lecture slides or notes, or snap a photo of them with your phone.
-          We'll set a theory question from them.
+          Upload your lecture slides or notes, or snap photos of them with your phone.
+          You can use up to 5 files at once. We'll set a theory question from them.
         </p>
 
-        <!-- Drop Zone -->
-        <div class="upload-zone" id="upload-zone">
-          <input type="file" id="file-input" accept=".pdf,.docx,.pptx,image/jpeg,image/png,image/webp" hidden>
-          <span class="upload-icon">📄</span>
-          <p class="upload-title">Drop your file here or click to browse</p>
-          <p class="upload-sub">PDF, DOCX, PPTX or a photo · up to 50MB</p>
-          <button class="btn btn-secondary" id="browse-btn" type="button">Browse Files</button>
-        </div>
+        <!-- Chosen files (filled by upload.js) -->
+        <div class="file-list hidden" id="file-list"></div>
+        <p class="file-count hidden" id="file-count"></p>
 
-        <!-- File Preview (hidden until file selected) -->
-        <div class="file-preview hidden" id="file-preview">
-          <div class="file-preview-inner">
-            <span class="file-icon" id="file-icon"></span>
-            <div class="file-info">
-              <p class="file-name" id="file-name">filename.pdf</p>
-              <p class="file-size" id="file-size">—</p>
-            </div>
-            <button class="btn-remove" id="remove-file" title="Remove file">✕</button>
-          </div>
+        <!-- Drop Zone (hidden once 5 files are chosen) -->
+        <div class="upload-zone" id="upload-zone">
+          <input type="file" id="file-input" accept=".pdf,.docx,.pptx,image/jpeg,image/png,image/webp" multiple hidden>
+          <span class="upload-icon">📄</span>
+          <p class="upload-title">Drop your files here or click to browse</p>
+          <p class="upload-sub">Up to 5 files · PDF, DOCX, PPTX or photos · up to 50MB each</p>
+          <button class="btn btn-secondary" id="browse-btn" type="button">Browse Files</button>
         </div>
         <p class="form-error hidden" id="upload-error"></p>
 
         <!-- Saved files (kept on this device so students don't re-upload) -->
         <div class="saved-files hidden" id="saved-files">
           <h3>Your saved files</h3>
-          <p class="step-hint">Saved on this device. Tap Use to set a new question without uploading again.</p>
+          <p class="step-hint">Saved on this device. Tap Add to use a file again without uploading it (up to 5 at once).</p>
           <div id="saved-list"></div>
         </div>
       </div>
@@ -105,6 +97,7 @@
   </div>
   <script src="session.js"></script>
   <script src="timer.js"></script>
+  <script src="image-tools.js"></script>
   <script src="upload.js"></script>
 </body>
 </html>
